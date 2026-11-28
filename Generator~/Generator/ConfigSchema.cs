@@ -1,0 +1,283 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace FatLarva.LiveConfig.Generator
+{
+    internal sealed class ConfigSchema
+    {
+        internal const string ConfigAttribute = "FatLarva.LiveConfig.LiveConfigAttribute";
+        internal const string ChildrenAttribute = "FatLarva.LiveConfig.TrackChildrenAttribute";
+        internal const string BindingAttribute = "FatLarva.LiveConfig.TrackChangeAttribute";
+
+        private static readonly DiagnosticDescriptor InvalidConfig = new DiagnosticDescriptor(
+            "LCFG001", "Invalid LiveConfig declaration", "{0}", "LiveConfig", DiagnosticSeverity.Error, true);
+        private static readonly DiagnosticDescriptor UnsupportedField = new DiagnosticDescriptor(
+            "LCFG002", "Field skipped by LiveConfig", "LiveConfig skipped '{0}': {1}",
+            "LiveConfig", DiagnosticSeverity.Warning, true);
+        private static readonly DiagnosticDescriptor InvalidBranch = new DiagnosticDescriptor(
+            "LCFG003", "Invalid LiveConfig branch", "LiveConfig cannot track '{0}': {1}",
+            "LiveConfig", DiagnosticSeverity.Error, true);
+        private static readonly DiagnosticDescriptor InheritedValidation = new DiagnosticDescriptor(
+            "LCFG004", "LiveConfig needs an explicit validation hook",
+            "'{0}' inherits OnValidate. Provide an OnValidate on this class that preserves the base validation " +
+            "behavior and calls MarkLiveConfigDirty().", "LiveConfig", DiagnosticSeverity.Warning, true);
+        private static readonly HashSet<string> UnityValueTypes = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "UnityEngine.Vector2", "UnityEngine.Vector3", "UnityEngine.Vector4",
+            "UnityEngine.Vector2Int", "UnityEngine.Vector3Int", "UnityEngine.Quaternion",
+            "UnityEngine.Color", "UnityEngine.Color32", "UnityEngine.Rect", "UnityEngine.RectInt",
+            "UnityEngine.Bounds", "UnityEngine.BoundsInt", "UnityEngine.LayerMask",
+            "UnityEngine.Matrix4x4", "UnityEngine.Hash128", "UnityEngine.RenderingLayerMask"
+        };
+
+        private readonly Dictionary<string, ConfigNode> _paths = new Dictionary<string, ConfigNode>(StringComparer.Ordinal);
+
+        internal INamedTypeSymbol Type { get; }
+        internal List<ConfigNode> Roots { get; }
+        internal int BitCount => _paths.Count;
+        internal bool HasOwnOnValidate { get; }
+        internal bool HasInheritedOnValidate { get; }
+
+        private ConfigSchema(INamedTypeSymbol type, Action<Diagnostic> report)
+        {
+            Type = type;
+            HasOwnOnValidate = FindOnValidate(type);
+
+            var hierarchy = new List<INamedTypeSymbol>();
+            for (var current = type; current != null && !IsScriptableObject(current); current = current.BaseType)
+            {
+                hierarchy.Add(current);
+                if (!SymbolEqualityComparer.Default.Equals(type, current))
+                {
+                    HasInheritedOnValidate |= FindOnValidate(current);
+                }
+            }
+
+            Roots = ReadFields(hierarchy.SelectMany(x => x.GetMembers().OfType<IFieldSymbol>()), "", report);
+            AssignBits(Roots);
+        }
+
+        internal static ConfigSchema Build(Compilation compilation, INamedTypeSymbol config, Action<Diagnostic> report)
+        {
+            var scriptableObject = compilation.GetTypeByMetadataName("UnityEngine.ScriptableObject");
+            if (!EmitterHelpers.IsSupportedPartial(config) || !DerivesFrom(config.BaseType, scriptableObject))
+            {
+                report(Diagnostic.Create(InvalidConfig, config.Locations.FirstOrDefault(),
+                    $"'{config.Name}' must be a top-level, non-generic partial ScriptableObject class."));
+                return null;
+            }
+
+            var isValid = true;
+            var schema = new ConfigSchema(config, diagnostic =>
+            {
+                isValid &= diagnostic.Severity != DiagnosticSeverity.Error;
+                report(diagnostic);
+            });
+
+            if (schema.HasInheritedOnValidate && !schema.HasOwnOnValidate)
+            {
+                report(Diagnostic.Create(InheritedValidation, config.Locations.FirstOrDefault(), config.Name));
+            }
+
+            return isValid ? schema : null;
+        }
+
+        internal static bool HasAttribute(ISymbol symbol, string name)
+        {
+            return symbol.GetAttributes().Any(x => x.AttributeClass?.ToDisplayString() == name);
+        }
+
+        internal static bool IsUnityObject(ITypeSymbol type)
+        {
+            for (var current = type as INamedTypeSymbol; current != null; current = current.BaseType)
+            {
+                if (current.ToDisplayString() == "UnityEngine.Object")
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        internal ConfigNode Find(string path)
+        {
+            _paths.TryGetValue(path, out var node);
+            return node;
+        }
+
+        private static bool DerivesFrom(INamedTypeSymbol type, INamedTypeSymbol expected)
+        {
+            for (var current = type; current != null; current = current.BaseType)
+            {
+                if (SymbolEqualityComparer.Default.Equals(current, expected))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsScriptableObject(INamedTypeSymbol type)
+        {
+            return type.ToDisplayString() == "UnityEngine.ScriptableObject";
+        }
+
+        private static bool FindOnValidate(INamedTypeSymbol type)
+        {
+            return type.GetMembers("OnValidate").OfType<IMethodSymbol>()
+                .Any(x => !x.IsStatic && x.Arity == 0 && x.Parameters.Length == 0);
+        }
+
+        private static string LogicalName(IFieldSymbol field)
+        {
+            var name = (field.AssociatedSymbol?.Name ?? field.Name).TrimStart('_');
+            return name.Length == 0 ? field.Name : char.ToUpperInvariant(name[0]) + name.Substring(1);
+        }
+
+        private static bool IsSerializedField(IFieldSymbol field)
+        {
+            return !field.IsStatic && !field.IsReadOnly && !HasAttribute(field, "System.NonSerializedAttribute")
+                && ((field.DeclaredAccessibility == Accessibility.Public && !field.IsImplicitlyDeclared)
+                    || HasAttribute(field, "UnityEngine.SerializeField")
+                    || HasAttribute(field, "UnityEngine.SerializeReference"));
+        }
+
+        private static bool IsUserStruct(ITypeSymbol type)
+        {
+            return type is INamedTypeSymbol named && named.TypeKind == TypeKind.Struct && named.Arity == 0
+                && !named.IsRefLikeType && HasAttribute(named, "System.SerializableAttribute")
+                && !UnityValueTypes.Contains(named.ToDisplayString()) && !IsValueLeaf(named);
+        }
+
+        private static bool IsValueLeaf(ITypeSymbol type)
+        {
+            switch (type.SpecialType)
+            {
+                case SpecialType.System_Boolean:
+                case SpecialType.System_Byte:
+                case SpecialType.System_SByte:
+                case SpecialType.System_Int16:
+                case SpecialType.System_UInt16:
+                case SpecialType.System_Int32:
+                case SpecialType.System_UInt32:
+                case SpecialType.System_Int64:
+                case SpecialType.System_UInt64:
+                case SpecialType.System_Single:
+                case SpecialType.System_Double:
+                case SpecialType.System_Char:
+                case SpecialType.System_String:
+                    return true;
+            }
+
+            if (type is INamedTypeSymbol named && named.TypeKind == TypeKind.Enum)
+            {
+                return named.EnumUnderlyingType.SpecialType != SpecialType.System_Int64
+                    && named.EnumUnderlyingType.SpecialType != SpecialType.System_UInt64;
+            }
+
+            return UnityValueTypes.Contains(type.ToDisplayString()) || IsUnityObject(type);
+        }
+
+        private static List<ConfigNode> ReadFields(IEnumerable<IFieldSymbol> fields, string prefix, Action<Diagnostic> report)
+        {
+            var nodes = new List<ConfigNode>();
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var field in fields.OrderBy(x => LogicalName(x), StringComparer.Ordinal))
+            {
+                var tracksChildren = HasAttribute(field, ChildrenAttribute);
+                var name = LogicalName(field);
+                var path = prefix + name;
+                var location = field.Locations.FirstOrDefault();
+                if (!IsSerializedField(field))
+                {
+                    if (tracksChildren)
+                    {
+                        report(Diagnostic.Create(InvalidBranch, location, path, "[TrackChildren] requires a serialized instance field."));
+                    }
+
+                    continue;
+                }
+
+                var isStruct = IsUserStruct(field.Type);
+                if (HasAttribute(field, "UnityEngine.SerializeReference"))
+                {
+                    report(Diagnostic.Create(tracksChildren ? InvalidBranch : UnsupportedField, location, path,
+                        "[SerializeReference] graphs are unsupported."));
+                    continue;
+                }
+
+                if (!isStruct && !IsValueLeaf(field.Type))
+                {
+                    report(Diagnostic.Create(tracksChildren ? InvalidBranch : UnsupportedField, location, path,
+                        $"'{field.Type.ToDisplayString()}' is unsupported. Use serialized values or Unity object references."));
+                    continue;
+                }
+
+                if (tracksChildren && !isStruct)
+                {
+                    report(Diagnostic.Create(InvalidBranch, location, path, "[TrackChildren] requires a custom [Serializable] struct."));
+                    continue;
+                }
+
+                if (!names.Add(name))
+                {
+                    report(Diagnostic.Create(InvalidBranch, location, path, "multiple serialized fields resolve to this name."));
+                    continue;
+                }
+
+                var children = isStruct
+                    ? ReadFields(field.Type.GetMembers().OfType<IFieldSymbol>(), path + ".", report)
+                    : null;
+                if (children != null && children.Count == 0)
+                {
+                    report(Diagnostic.Create(tracksChildren ? InvalidBranch : UnsupportedField, location, path,
+                        "the struct has no supported serialized fields."));
+                    continue;
+                }
+
+                nodes.Add(new ConfigNode(field, name, path, children, tracksChildren));
+            }
+
+            return nodes;
+        }
+
+        private void AssignBits(List<ConfigNode> nodes)
+        {
+            foreach (var node in nodes)
+            {
+                node.Bit = _paths.Count;
+                _paths.Add(node.LogicalPath, node);
+            }
+
+            foreach (var node in nodes.Where(x => x.TracksChildren))
+            {
+                AssignBits(node.Children);
+            }
+        }
+    }
+
+    internal sealed class ConfigNode
+    {
+        internal IFieldSymbol Symbol { get; }
+        internal string Name { get; }
+        internal string LogicalPath { get; }
+        internal List<ConfigNode> Children { get; }
+        internal bool TracksChildren { get; }
+        internal int Bit { get; set; } = -1;
+
+        internal ConfigNode(IFieldSymbol symbol, string name, string logicalPath, List<ConfigNode> children, bool tracksChildren)
+        {
+            Symbol = symbol;
+            Name = name;
+            LogicalPath = logicalPath;
+            Children = children;
+            TracksChildren = tracksChildren;
+        }
+    }
+}
