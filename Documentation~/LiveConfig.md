@@ -1,6 +1,6 @@
 # LiveConfig
 
-LiveConfig tracks final serialized values on subscribed `ScriptableObject` instances during the next Unity Editor update. It runs in Edit Mode and in Play Mode in the Editor. Wrap the attribute references, binding calls, and Editor handlers in `#if UNITY_EDITOR`. Keep Player initialization in ordinary project code.
+LiveConfig tracks final serialized values on subscribed `ScriptableObject` instances during the next Unity Editor update. It runs in Edit Mode and in Play Mode in the Editor. Use `[LiveConfig]`, `[TrackChildren]`, and `[TrackChange]` directly in shared code. The compiler omits their applications from Player metadata. Wrap calls to generated methods and Editor handlers in `#if UNITY_EDITOR`. Keep Player initialization in ordinary project code.
 
 ## Define a config
 
@@ -43,4 +43,4 @@ Put `[TrackChange(nameof(_weaponConfig), "Aim")]` on an instance `void` method w
 
 ## Rebuild or try the demo
 
-Open **Tools > Source Gen Builder** and build the **LiveConfig** profile. Its Roslyn analyzer is installed in `Assets/GeneratorsAndAnalyzers/`. Open `Assets/LiveConfigDemo/LiveConfigDemo.unity`, then edit `Assets/LiveConfigDemo/WeaponConfig.asset` while watching the Console.
+Open **Tools > Source Gen Builder** and build the **LiveConfig** profile. It installs `LiveConfig.Attributes.dll` for Editor and Player compilation and `LiveConfig.Generator.dll` as a Roslyn analyzer in `Assets/GeneratorsAndAnalyzers/`. Open `Assets/LiveConfigDemo/LiveConfigDemo.unity`, then edit `Assets/LiveConfigDemo/WeaponConfig.asset` while watching the Console.
