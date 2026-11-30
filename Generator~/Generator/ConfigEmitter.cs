@@ -14,12 +14,61 @@ namespace FatLarva.LiveConfig.Generator
         private readonly ConfigSchema _schema;
         private readonly Compilation _compilation;
         private readonly StringBuilder _code = new StringBuilder();
+
         private readonly Dictionary<IFieldSymbol, string> _privateReaders =
             new Dictionary<IFieldSymbol, string>(SymbolEqualityComparer.Default);
+
         private readonly List<SnapshotLeaf> _leaves = new List<SnapshotLeaf>();
         private readonly List<Branch> _branches = new List<Branch>();
         private int _captureIndex;
         private int _indent;
+
+        private sealed class SnapshotLeaf
+        {
+            internal ITypeSymbol Type
+            {
+                get;
+            }
+
+            internal string Name
+            {
+                get;
+            }
+
+            internal int[] Bits
+            {
+                get;
+            }
+
+            internal SnapshotLeaf(ITypeSymbol type, string name, int[] bits)
+            {
+                Type = type;
+                Name = name;
+                Bits = bits;
+            }
+        }
+
+        private sealed class Branch
+        {
+            internal ConfigNode Node
+            {
+                get;
+            }
+
+            internal string Name
+            {
+                get;
+            }
+
+            internal string EnumName => Name + "Field";
+            internal string ViewType => $"{Library}ChangeSet<{EnumName}>";
+
+            internal Branch(ConfigNode node, string name)
+            {
+                Node = node;
+                Name = name;
+            }
+        }
 
         private ConfigEmitter(ConfigSchema schema, Compilation compilation)
         {
@@ -65,7 +114,7 @@ namespace FatLarva.LiveConfig.Generator
             WriteEnum("Field", _schema.Roots);
             var usedBranchNames = new HashSet<string>(StringComparer.Ordinal)
             {
-                "ChangeSet", "GetChanges", "HasChanged", "Intersects", "Root", "_mask"
+                "ChangeSet", "GetChanges", "HasChanges", "HasChanged", "Intersects", "Root", "_mask"
             };
             CollectBranches(_schema.Roots, usedBranchNames);
             foreach (var branch in _branches)
@@ -84,20 +133,27 @@ namespace FatLarva.LiveConfig.Generator
             Line("{");
             _indent++;
             Line($"private readonly {EmitterHelpers.TypeName(_schema.Type)} _owner;");
-            Line($"private {Library}ConfigTracker<ChangeSet> _liveConfigTracker;");
+            Line($"private readonly {Library}ConfigTracker<ChangeSet> _liveConfigTracker;");
             Line("private LiveConfigSnapshot _liveConfigBaseline;");
+            Line();
+            Line("public ChangeSet Changes => _liveConfigTracker.CurrentChanges;");
+            Line("public bool HasChanges => Changes.HasChanges;");
             Line();
             Line($"internal LiveConfigApi({EmitterHelpers.TypeName(_schema.Type)} owner)");
             Line("{");
             Line("    _owner = owner;");
+            Line(
+                $"    _liveConfigTracker = new {Library}ConfigTracker<ChangeSet>(owner, CaptureLiveConfigBaseline, DiffLiveConfig);");
             Line("}");
+            WritePollingMethods();
             Line();
             Line("public void RequestDiff()");
             Line("{");
             Line($"    {Library}ConfigUpdates.RequestDiff(_owner);");
             Line("}");
             Line();
-            Line("[global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]");
+            Line(
+                "[global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]");
             Line("public bool HasChanged(ChangeSet changes, int bit)");
             Line("{");
             Line("    return changes.HasChanged(bit);");
@@ -126,11 +182,34 @@ namespace FatLarva.LiveConfig.Generator
         private void WriteTrackingMethods()
         {
             Line();
-            Line("[global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]");
+            Line(
+                "[global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]");
             Line($"public {Disposable} Subscribe(global::System.Action<ChangeSet> callback, bool beforeCallbacks)");
             Line("{");
-            Line($"    _liveConfigTracker ??= new {Library}ConfigTracker<ChangeSet>(_owner, CaptureLiveConfigBaseline, DiffLiveConfig);");
             Line("    return _liveConfigTracker.Subscribe(callback, beforeCallbacks);");
+            Line("}");
+        }
+
+        private void WritePollingMethods()
+        {
+            Line();
+            Line("public bool HasChanged(Field field)");
+            Line("{");
+            Line("    return Changes.HasChanged(field);");
+            Line("}");
+            foreach (var branch in _branches)
+            {
+                Line();
+                Line($"public bool HasChanged({branch.EnumName} field)");
+                Line("{");
+                Line($"    return Changes.{EmitterHelpers.Id(branch.Name)}.HasChanged(field);");
+                Line("}");
+            }
+
+            Line();
+            Line($"public {Library}ChangeSet<Field>.ChangedFields GetChanges()");
+            Line("{");
+            Line("    return Changes.GetChanges();");
             Line("}");
         }
 
@@ -172,7 +251,9 @@ namespace FatLarva.LiveConfig.Generator
             Line("public readonly struct ChangeSet");
             Line("{");
             Line($"    private readonly {Library}ChangeMask _mask;");
-            Line($"    private {Library}ChangeSet<Field> Root => new {Library}ChangeSet<Field>(_mask, 0, {_schema.Roots.Count});");
+            Line(
+                $"    private {Library}ChangeSet<Field> Root => new {Library}ChangeSet<Field>(_mask, 0, {_schema.Roots.Count});");
+            Line("    public bool HasChanges => !_mask.IsEmpty;");
             foreach (var branch in _branches)
             {
                 var childStart = branch.Node.Children[0].Bit;
@@ -244,7 +325,8 @@ namespace FatLarva.LiveConfig.Generator
                 Line("    });");
                 Line("}");
                 Line();
-                Line($"public {Disposable} Subscribe({branch.EnumName} field, global::System.Action<{branch.ViewType}> callback)");
+                Line(
+                    $"public {Disposable} Subscribe({branch.EnumName} field, global::System.Action<{branch.ViewType}> callback)");
                 Line("{");
                 WriteCallbackCheck();
                 Line($"    return Subscribe{branch.Name}(changes =>");
@@ -256,16 +338,23 @@ namespace FatLarva.LiveConfig.Generator
                 Line("    });");
                 Line("}");
                 WriteGroupSubscription("Subscribe" + branch.Name, branch.EnumName, branch.ViewType,
-                    $"changes.{EmitterHelpers.Id(branch.Name)}", branch.Node.Children[0].Bit, branch.Node.Children.Count);
+                    $"changes.{EmitterHelpers.Id(branch.Name)}", branch.Node.Children[0].Bit,
+                    branch.Node.Children.Count);
             }
         }
 
         private void WriteGroupSubscription(
-            string method, string enumName, string changeSet, string view, int firstBit, int fieldCount
+            string method,
+            string enumName,
+            string changeSet,
+            string view,
+            int firstBit,
+            int fieldCount
         )
         {
             Line();
-            Line($"public {Disposable} {method}(global::System.Action<{changeSet}> callback, params {enumName}[] fields)");
+            Line(
+                $"public {Disposable} {method}(global::System.Action<{changeSet}> callback, params {enumName}[] fields)");
             Line("{");
             WriteCallbackCheck();
             Line("    if (fields == null)");
@@ -307,7 +396,8 @@ namespace FatLarva.LiveConfig.Generator
             var path = EmitterHelpers.Literal(node.LogicalPath);
             Line();
             Line($"[{Library}LiveConfigPathAttribute({path}, {node.Bit})]");
-            Line("[global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]");
+            Line(
+                "[global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]");
             Line($"{ReaderAccessibility(type)} {EmitterHelpers.TypeName(type)} {EmitterHelpers.Id(node.ReaderName)}()");
             Line("{");
             Line($"    return {expression};");
@@ -400,8 +490,9 @@ namespace FatLarva.LiveConfig.Generator
                 return instance;
             }
 
-            for (var type = _schema.Type; !SymbolEqualityComparer.Default.Equals(type, member.ContainingType);
-                type = type.BaseType)
+            for (var type = _schema.Type;
+                 !SymbolEqualityComparer.Default.Equals(type, member.ContainingType);
+                 type = type.BaseType)
             {
                 if (type.GetMembers(name).Length != 0)
                 {
@@ -514,34 +605,6 @@ namespace FatLarva.LiveConfig.Generator
             }
 
             _code.AppendLine(line);
-        }
-
-        private sealed class SnapshotLeaf
-        {
-            internal ITypeSymbol Type { get; }
-            internal string Name { get; }
-            internal int[] Bits { get; }
-
-            internal SnapshotLeaf(ITypeSymbol type, string name, int[] bits)
-            {
-                Type = type;
-                Name = name;
-                Bits = bits;
-            }
-        }
-
-        private sealed class Branch
-        {
-            internal ConfigNode Node { get; }
-            internal string Name { get; }
-            internal string EnumName => Name + "Field";
-            internal string ViewType => $"{Library}ChangeSet<{EnumName}>";
-
-            internal Branch(ConfigNode node, string name)
-            {
-                Node = node;
-                Name = name;
-            }
         }
     }
 }
