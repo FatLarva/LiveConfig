@@ -59,6 +59,18 @@ namespace FatLarva.LiveConfig.Generator
 
             Roots = ReadFields(hierarchy.SelectMany(x => x.GetMembers().OfType<IFieldSymbol>()), "", report);
             AssignBits(Roots);
+            var usedReaderNames = new HashSet<string>(hierarchy.SelectMany(x => x.GetMembers()).Select(x => x.Name),
+                StringComparer.Ordinal);
+            foreach (var node in _paths.Values.OrderBy(x => x.LogicalPath, StringComparer.Ordinal))
+            {
+                var name = "ReadLiveConfig" + node.LogicalPath.Replace('.', '_');
+                var suffix = 2;
+                node.ReaderName = name;
+                while (!usedReaderNames.Add(node.ReaderName))
+                {
+                    node.ReaderName = name + suffix++;
+                }
+            }
         }
 
         internal static ConfigSchema Build(Compilation compilation, INamedTypeSymbol config, Action<Diagnostic> report)
@@ -69,6 +81,18 @@ namespace FatLarva.LiveConfig.Generator
                 report(Diagnostic.Create(InvalidConfig, config.Locations.FirstOrDefault(),
                     $"'{config.Name}' must be a top-level, non-generic partial ScriptableObject class."));
                 return null;
+            }
+
+            var generatedNames = new[] { "Live", "LiveConfigApi", "_liveConfigApi", "MarkLiveConfigDirty", "Field", "ChangeSet" };
+            for (var type = config; type != null && !IsScriptableObject(type); type = type.BaseType)
+            {
+                var conflict = generatedNames.FirstOrDefault(name => type.GetMembers(name).Length != 0);
+                if (conflict != null)
+                {
+                    report(Diagnostic.Create(InvalidConfig, config.Locations.FirstOrDefault(),
+                        $"'{config.Name}' already declares or inherits a member that conflicts with generated member '{conflict}'."));
+                    return null;
+                }
             }
 
             var isValid = true;
@@ -134,13 +158,13 @@ namespace FatLarva.LiveConfig.Generator
                 .Any(x => !x.IsStatic && x.Arity == 0 && x.Parameters.Length == 0);
         }
 
-        private static string LogicalName(IFieldSymbol field)
+        internal static string LogicalName(IFieldSymbol field)
         {
             var name = (field.AssociatedSymbol?.Name ?? field.Name).TrimStart('_');
             return name.Length == 0 ? field.Name : char.ToUpperInvariant(name[0]) + name.Substring(1);
         }
 
-        private static bool IsSerializedField(IFieldSymbol field)
+        internal static bool IsSerializedField(IFieldSymbol field)
         {
             return !field.IsStatic && !field.IsReadOnly && !HasAttribute(field, "System.NonSerializedAttribute")
                 && ((field.DeclaredAccessibility == Accessibility.Public && !field.IsImplicitlyDeclared)
@@ -270,6 +294,7 @@ namespace FatLarva.LiveConfig.Generator
         internal List<ConfigNode> Children { get; }
         internal bool TracksChildren { get; }
         internal int Bit { get; set; } = -1;
+        internal string ReaderName { get; set; }
 
         internal ConfigNode(IFieldSymbol symbol, string name, string logicalPath, List<ConfigNode> children, bool tracksChildren)
         {

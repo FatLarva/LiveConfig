@@ -31,11 +31,12 @@ namespace FatLarva.LiveConfig.Generator
                 return;
             }
 
-            if (consumer.GetMembers("BindConfigChanges").Any(member =>
-                    !(member is IMethodSymbol method) || (method.Arity == 0 && method.Parameters.Length == 0)))
+            var generatedMembers = new[] { "SetupLiveConfig", "DisposeLiveConfig", "CreateLiveConfigSubscriptions", "_liveConfigSubscriptions" };
+            var conflictingMember = generatedMembers.FirstOrDefault(name => consumer.GetMembers(name).Length != 0);
+            if (conflictingMember != null)
             {
                 Report(context, InvalidConsumer, consumerLocation,
-                    $"'{consumer.Name}' already declares a member that conflicts with BindConfigChanges().");
+                    $"'{consumer.Name}' already declares a member that conflicts with generated member '{conflictingMember}'.");
                 return;
             }
 
@@ -100,7 +101,7 @@ namespace FatLarva.LiveConfig.Generator
                 return false;
             }
 
-            if (!TryFindPath(context.Compilation, source, path, schemas, out var valueType, out var bit))
+            if (!TryFindPath(context.Compilation, source, path, schemas, out var valueType, out var bit, out var readerName))
             {
                 Report(context, InvalidPath, location,
                     $"'{path}' is not a tracked serialized field path on '{source.ToDisplayString()}'. " +
@@ -118,11 +119,14 @@ namespace FatLarva.LiveConfig.Generator
 
             if (!sources.TryGetValue(sourceName, out var bindingSource))
             {
-                bindingSource = new BindingSource(sourceName, $"__liveConfigSource{sources.Count}");
+                bindingSource = new BindingSource(sourceName, EmitterHelpers.Id(sourceName + "Source"));
                 sources.Add(sourceName, bindingSource);
             }
 
-            var assignment = new BindingTarget(member.Name, bit, targetType);
+            var readSuffix = ConfigReadAccess.TryGetPath(context.Compilation, consumer, source, path, valueType, out var directPath)
+                ? directPath
+                : ".Live." + EmitterHelpers.Id(readerName) + "()";
+            var assignment = new BindingTarget(member.Name, bit, targetType, readSuffix);
             if (member is IFieldSymbol)
             {
                 bindingSource.Fields.Add(assignment);
@@ -204,11 +208,13 @@ namespace FatLarva.LiveConfig.Generator
             string path,
             Dictionary<INamedTypeSymbol, ConfigSchema> schemas,
             out ITypeSymbol valueType,
-            out int bit
+            out int bit,
+            out string readerName
         )
         {
             valueType = null;
             bit = 0;
+            readerName = null;
             if (string.IsNullOrWhiteSpace(path))
             {
                 return false;
@@ -216,7 +222,7 @@ namespace FatLarva.LiveConfig.Generator
 
             if (config.DeclaringSyntaxReferences.Length == 0)
             {
-                return TryFindExportedPath(config, path, out valueType, out bit);
+                return TryFindExportedPath(config, path, out valueType, out bit, out readerName);
             }
 
             if (!schemas.TryGetValue(config, out var schema))
@@ -233,14 +239,25 @@ namespace FatLarva.LiveConfig.Generator
 
             valueType = node.Symbol.Type;
             bit = node.Bit;
+            readerName = node.ReaderName;
             return true;
         }
 
         private static bool TryFindExportedPath(
-            INamedTypeSymbol config, string path, out ITypeSymbol valueType, out int bit
+            INamedTypeSymbol config, string path, out ITypeSymbol valueType, out int bit, out string readerName
         )
         {
-            foreach (var member in config.GetMembers().OfType<IMethodSymbol>())
+            valueType = null;
+            bit = 0;
+            readerName = null;
+            var liveProperty = config.GetMembers("Live").OfType<IPropertySymbol>()
+                .FirstOrDefault(property => !property.IsStatic && property.GetMethod != null);
+            if (!(liveProperty?.Type is INamedTypeSymbol liveApi))
+            {
+                return false;
+            }
+
+            foreach (var member in liveApi.GetMembers().OfType<IMethodSymbol>())
             {
                 foreach (var attribute in member.GetAttributes())
                 {
@@ -250,20 +267,33 @@ namespace FatLarva.LiveConfig.Generator
                     {
                         valueType = member.ReturnType;
                         bit = fieldBit;
+                        readerName = member.Name;
                         return true;
                     }
                 }
             }
 
-            valueType = null;
-            bit = 0;
             return false;
         }
 
         private static string WriteBindingMethod(IEnumerable<BindingSource> sources)
         {
             var source = new StringBuilder();
-            source.AppendLine("public global::System.IDisposable BindConfigChanges()");
+            source.AppendLine("private global::System.IDisposable _liveConfigSubscriptions;");
+            source.AppendLine();
+            source.AppendLine("public void SetupLiveConfig()");
+            source.AppendLine("{");
+            source.AppendLine("    DisposeLiveConfig();");
+            source.AppendLine("    _liveConfigSubscriptions = CreateLiveConfigSubscriptions();");
+            source.AppendLine("}");
+            source.AppendLine();
+            source.AppendLine("public void DisposeLiveConfig()");
+            source.AppendLine("{");
+            source.AppendLine("    _liveConfigSubscriptions?.Dispose();");
+            source.AppendLine("    _liveConfigSubscriptions = null;");
+            source.AppendLine("}");
+            source.AppendLine();
+            source.AppendLine("private global::System.IDisposable CreateLiveConfigSubscriptions()");
             source.AppendLine("{");
             foreach (var binding in sources)
             {
@@ -271,7 +301,7 @@ namespace FatLarva.LiveConfig.Generator
                 source.AppendLine($"    if ((global::UnityEngine.Object){binding.LocalName} == null)");
                 source.AppendLine("    {");
                 source.AppendLine("        throw new global::System.InvalidOperationException(" +
-                                  $"\"Assign '{binding.MemberName}' before calling BindConfigChanges().\");");
+                                  $"\"Assign '{binding.MemberName}' before calling SetupLiveConfig().\");");
                 source.AppendLine("    }");
             }
 
@@ -298,12 +328,12 @@ namespace FatLarva.LiveConfig.Generator
                 WriteSubscriptionStart(source, binding);
                 foreach (var field in binding.Fields)
                 {
-                    WriteChangeCheck(source, field.Bit, AssignField(binding, field));
+                    WriteChangeCheck(source, binding, field.Bit, AssignField(binding, field));
                 }
 
                 foreach (var method in binding.MethodValues())
                 {
-                    WriteChangeCheck(source, method.Bit, $"{MethodValue(binding, method)} = {ReadValue(binding, method)};");
+                    WriteChangeCheck(source, binding, method.Bit, $"{MethodValue(binding, method)} = {ReadValue(binding, method)};");
                 }
 
                 WriteSubscriptionEnd(source, true);
@@ -312,7 +342,7 @@ namespace FatLarva.LiveConfig.Generator
                     WriteSubscriptionStart(source, binding);
                     foreach (var method in binding.Methods)
                     {
-                        WriteChangeCheck(source, method.Bit,
+                        WriteChangeCheck(source, binding, method.Bit,
                             $"this.{EmitterHelpers.Id(method.MemberName)}({MethodValue(binding, method)});");
                     }
 
@@ -333,14 +363,14 @@ namespace FatLarva.LiveConfig.Generator
 
         private static void WriteSubscriptionStart(StringBuilder source, BindingSource binding)
         {
-            source.AppendLine($"        subscriptions.Add({binding.LocalName}.__LiveConfigSubscribe(");
+            source.AppendLine($"        subscriptions.Add({binding.LocalName}.Live.Subscribe(");
             source.AppendLine("            changes =>");
             source.AppendLine("            {");
         }
 
-        private static void WriteChangeCheck(StringBuilder source, int bit, string statement)
+        private static void WriteChangeCheck(StringBuilder source, BindingSource binding, int bit, string statement)
         {
-            source.AppendLine($"                if (changes.__HasChanged({bit}))");
+            source.AppendLine($"                if ({binding.LocalName}.Live.HasChanged(changes, {bit}))");
             source.AppendLine("                {");
             source.AppendLine($"                    {statement}");
             source.AppendLine("                }");
@@ -364,7 +394,7 @@ namespace FatLarva.LiveConfig.Generator
 
         private static string ReadValue(BindingSource binding, BindingTarget target)
         {
-            return $"{binding.LocalName}.__LiveConfigRead{target.Bit}()";
+            return binding.LocalName + target.ReadSuffix;
         }
 
         private static bool IsAttribute(AttributeData attribute, string metadataName)
@@ -400,16 +430,18 @@ namespace FatLarva.LiveConfig.Generator
 
         private sealed class BindingTarget
         {
-            public BindingTarget(string memberName, int bit, ITypeSymbol type)
+            public BindingTarget(string memberName, int bit, ITypeSymbol type, string readSuffix)
             {
                 MemberName = memberName;
                 Bit = bit;
                 Type = type;
+                ReadSuffix = readSuffix;
             }
 
             public string MemberName { get; }
             public int Bit { get; }
             public ITypeSymbol Type { get; }
+            public string ReadSuffix { get; }
         }
     }
 }

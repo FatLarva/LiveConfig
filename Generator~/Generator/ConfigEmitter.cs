@@ -19,6 +19,7 @@ namespace FatLarva.LiveConfig.Generator
         private readonly List<SnapshotLeaf> _leaves = new List<SnapshotLeaf>();
         private readonly List<Branch> _branches = new List<Branch>();
         private int _captureIndex;
+        private int _indent;
 
         private ConfigEmitter(ConfigSchema schema, Compilation compilation)
         {
@@ -36,12 +37,15 @@ namespace FatLarva.LiveConfig.Generator
 
         private void WriteConfig()
         {
-            Line($"private {Library}ConfigTracker<ChangeSet> _liveConfigTracker;");
-            Line("private LiveConfigSnapshot _liveConfigBaseline;");
+            Line("[global::System.NonSerialized]");
+            Line("private LiveConfigApi _liveConfigApi;");
             Line();
-            Line("public void RequestDiff()");
+            Line("public LiveConfigApi Live");
             Line("{");
-            Line("    MarkLiveConfigDirty();");
+            Line("    get");
+            Line("    {");
+            Line("        return _liveConfigApi ??= new LiveConfigApi(this);");
+            Line("    }");
             Line("}");
             Line();
             Line("private void MarkLiveConfigDirty()");
@@ -58,11 +62,10 @@ namespace FatLarva.LiveConfig.Generator
                 Line("}");
             }
 
-            WriteTrackingMethods();
             WriteEnum("Field", _schema.Roots);
             var usedBranchNames = new HashSet<string>(StringComparer.Ordinal)
             {
-                "ChangeSet", "GetChanges", "HasChanged", "__HasChanged", "Intersects", "Root", "_mask"
+                "ChangeSet", "GetChanges", "HasChanged", "Intersects", "Root", "_mask"
             };
             CollectBranches(_schema.Roots, usedBranchNames);
             foreach (var branch in _branches)
@@ -71,10 +74,39 @@ namespace FatLarva.LiveConfig.Generator
             }
 
             WriteChangeSet();
+            WriteLiveApi();
+        }
+
+        private void WriteLiveApi()
+        {
+            Line();
+            Line("public sealed class LiveConfigApi");
+            Line("{");
+            _indent++;
+            Line($"private readonly {EmitterHelpers.TypeName(_schema.Type)} _owner;");
+            Line($"private {Library}ConfigTracker<ChangeSet> _liveConfigTracker;");
+            Line("private LiveConfigSnapshot _liveConfigBaseline;");
+            Line();
+            Line($"internal LiveConfigApi({EmitterHelpers.TypeName(_schema.Type)} owner)");
+            Line("{");
+            Line("    _owner = owner;");
+            Line("}");
+            Line();
+            Line("public void RequestDiff()");
+            Line("{");
+            Line($"    {Library}ConfigUpdates.RequestDiff(_owner);");
+            Line("}");
+            Line();
+            Line("[global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]");
+            Line("public bool HasChanged(ChangeSet changes, int bit)");
+            Line("{");
+            Line("    return changes.HasChanged(bit);");
+            Line("}");
+            WriteTrackingMethods();
             WriteSubscriptions();
             foreach (var node in _schema.Roots)
             {
-                WritePathReaders(node, ReadField("this", node.Symbol));
+                WritePathReaders(node, ReadField("_owner", node.Symbol));
             }
 
             WriteSnapshot();
@@ -86,15 +118,18 @@ namespace FatLarva.LiveConfig.Generator
                 Line($"private static readonly global::System.Func<{declaringType}, {fieldType}> {reader.Value} =");
                 Line($"    {Library}SerializedFieldReader.Create<{declaringType}, {fieldType}>({fieldName});");
             }
+
+            _indent--;
+            Line("}");
         }
 
         private void WriteTrackingMethods()
         {
             Line();
             Line("[global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]");
-            Line($"public {Disposable} __LiveConfigSubscribe(global::System.Action<ChangeSet> callback, bool beforeCallbacks)");
+            Line($"public {Disposable} Subscribe(global::System.Action<ChangeSet> callback, bool beforeCallbacks)");
             Line("{");
-            Line($"    _liveConfigTracker ??= new {Library}ConfigTracker<ChangeSet>(this, CaptureLiveConfigBaseline, DiffLiveConfig);");
+            Line($"    _liveConfigTracker ??= new {Library}ConfigTracker<ChangeSet>(_owner, CaptureLiveConfigBaseline, DiffLiveConfig);");
             Line("    return _liveConfigTracker.Subscribe(callback, beforeCallbacks);");
             Line("}");
         }
@@ -161,8 +196,7 @@ namespace FatLarva.LiveConfig.Generator
             Line("        return Root.HasChanged(field);");
             Line("    }");
             Line();
-            Line("    [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]");
-            Line("    public bool __HasChanged(int bit)");
+            Line("    internal bool HasChanged(int bit)");
             Line("    {");
             Line("        return _mask.Contains(bit);");
             Line("    }");
@@ -179,7 +213,7 @@ namespace FatLarva.LiveConfig.Generator
             Line();
             Line($"public {Disposable} Subscribe(global::System.Action<ChangeSet> callback)");
             Line("{");
-            Line("    return __LiveConfigSubscribe(callback, false);");
+            Line("    return Subscribe(callback, false);");
             Line("}");
             Line();
             Line($"public {Disposable} Subscribe(Field field, global::System.Action<ChangeSet> callback)");
@@ -203,7 +237,7 @@ namespace FatLarva.LiveConfig.Generator
                 WriteCallbackCheck();
                 Line("    return Subscribe(changes =>");
                 Line("    {");
-                Line($"        if (changes.__HasChanged({branch.Node.Bit}))");
+                Line($"        if (changes.HasChanged({branch.Node.Bit}))");
                 Line("        {");
                 Line($"            callback(changes.{EmitterHelpers.Id(branch.Name)});");
                 Line("        }");
@@ -274,7 +308,7 @@ namespace FatLarva.LiveConfig.Generator
             Line();
             Line($"[{Library}LiveConfigPathAttribute({path}, {node.Bit})]");
             Line("[global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]");
-            Line($"{ReaderAccessibility(type)} {EmitterHelpers.TypeName(type)} __LiveConfigRead{node.Bit}()");
+            Line($"{ReaderAccessibility(type)} {EmitterHelpers.TypeName(type)} {EmitterHelpers.Id(node.ReaderName)}()");
             Line("{");
             Line($"    return {expression};");
             Line("}");
@@ -310,33 +344,77 @@ namespace FatLarva.LiveConfig.Generator
 
         private string ReadField(string instance, IFieldSymbol field)
         {
-            if (field.CanBeReferencedByName && _compilation.IsSymbolAccessibleWithin(field, _schema.Type) &&
-                (instance != "this" || !IsHiddenOnConfig(field)))
+            if (field.AssociatedSymbol is IPropertySymbol property && property.GetMethod != null &&
+                !property.GetMethod.IsVirtual && !property.GetMethod.IsOverride &&
+                _compilation.IsSymbolAccessibleWithin(property.GetMethod, _schema.Type))
             {
-                return instance + "." + EmitterHelpers.Id(field.Name);
+                var owner = QualifyFieldOwner(instance, property.GetMethod, property.Name);
+                if (owner != null)
+                {
+                    return owner + "." + EmitterHelpers.Id(property.Name);
+                }
+            }
+
+            if (field.CanBeReferencedByName && _compilation.IsSymbolAccessibleWithin(field, _schema.Type))
+            {
+                var owner = QualifyFieldOwner(instance, field, field.Name);
+                if (owner != null)
+                {
+                    return owner + "." + EmitterHelpers.Id(field.Name);
+                }
             }
 
             if (!_privateReaders.TryGetValue(field, out var reader))
             {
-                reader = "ReadLiveConfigField" + _privateReaders.Count;
+                var name = "_readLiveConfig" + field.ContainingType.Name + "_" + ConfigSchema.LogicalName(field);
+                reader = name;
+                var suffix = 2;
+                while (_privateReaders.ContainsValue(reader) || HasMemberInHierarchy(reader))
+                {
+                    reader = name + suffix++;
+                }
+
                 _privateReaders.Add(field, reader);
             }
 
             return reader + "(" + instance + ")";
         }
 
-        private bool IsHiddenOnConfig(IFieldSymbol field)
+        private bool HasMemberInHierarchy(string name)
         {
-            for (var type = _schema.Type; !SymbolEqualityComparer.Default.Equals(type, field.ContainingType);
-                type = type.BaseType)
+            for (var type = _schema.Type; type != null; type = type.BaseType)
             {
-                if (type.GetMembers(field.Name).Length != 0)
+                if (type.GetMembers(name).Length != 0)
                 {
                     return true;
                 }
             }
 
             return false;
+        }
+
+        private string QualifyFieldOwner(string instance, ISymbol member, string name)
+        {
+            if (instance != "_owner")
+            {
+                return instance;
+            }
+
+            for (var type = _schema.Type; !SymbolEqualityComparer.Default.Equals(type, member.ContainingType);
+                type = type.BaseType)
+            {
+                if (type.GetMembers(name).Length != 0)
+                {
+                    if (!_compilation.IsSymbolAccessibleWithin(member, _schema.Type, member.ContainingType))
+                    {
+                        return null;
+                    }
+
+                    return $"(({EmitterHelpers.TypeName(member.ContainingType)}){instance})";
+                }
+            }
+
+            return instance;
         }
 
         private void WriteSnapshot()
@@ -348,7 +426,7 @@ namespace FatLarva.LiveConfig.Generator
             var bits = new List<int>();
             foreach (var root in _schema.Roots)
             {
-                WriteCapture(root, "this", bits);
+                WriteCapture(root, "_owner", bits);
             }
 
             Line("    return snapshot;");
@@ -430,6 +508,11 @@ namespace FatLarva.LiveConfig.Generator
 
         private void Line(string line = "")
         {
+            if (line.Length != 0)
+            {
+                _code.Append(' ', _indent * 4);
+            }
+
             _code.AppendLine(line);
         }
 
