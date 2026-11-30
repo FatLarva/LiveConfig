@@ -97,6 +97,27 @@ namespace FatLarva.LiveConfig.Generator
             Line("    }");
             Line("}");
             Line();
+            Line("private void InitializeLiveConfig()");
+            Line("{");
+            Line("    if (_liveConfigApi == null)");
+            Line("    {");
+            Line("        _liveConfigApi = new LiveConfigApi(this);");
+            Line("    }");
+            Line("    else");
+            Line("    {");
+            Line("        _liveConfigApi.Initialize();");
+            Line("    }");
+            Line("}");
+            if (!_schema.HasOwnOnEnable && !_schema.HasInheritedOnEnable)
+            {
+                Line();
+                Line("private void OnEnable()");
+                Line("{");
+                Line("    InitializeLiveConfig();");
+                Line("}");
+            }
+
+            Line();
             Line("private void MarkLiveConfigDirty()");
             Line("{");
             Line($"    {Library}ConfigUpdates.RequestDiff(this);");
@@ -144,6 +165,11 @@ namespace FatLarva.LiveConfig.Generator
             Line("    _owner = owner;");
             Line(
                 $"    _liveConfigTracker = new {Library}ConfigTracker<ChangeSet>(owner, CaptureLiveConfigBaseline, DiffLiveConfig);");
+            Line("}");
+            Line();
+            Line("internal void Initialize()");
+            Line("{");
+            Line("    _liveConfigTracker.ResetBaseline();");
             Line("}");
             WritePollingMethods();
             Line();

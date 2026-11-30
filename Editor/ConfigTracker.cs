@@ -14,6 +14,7 @@ namespace FatLarva.LiveConfig
         void CollectChanges();
         void DispatchBeforeCallbacks();
         void DispatchCallbacks();
+        void ResetBaseline();
     }
 
     public sealed class ConfigTracker<TChange> : IConfigTracker
@@ -21,6 +22,7 @@ namespace FatLarva.LiveConfig
         private const long NoChangeTick = -1;
 
         private readonly ScriptableObject _owner;
+        private readonly Action _captureBaseline;
         private readonly Action _diff;
         private readonly List<Subscription> _beforeCallbacks = new List<Subscription>();
         private readonly List<Subscription> _callbacks = new List<Subscription>();
@@ -32,6 +34,7 @@ namespace FatLarva.LiveConfig
         private bool _isCollecting;
         private bool _isPublishing;
         private bool _needsCompaction;
+        private bool _needsBaselineReset;
 
         ScriptableObject IConfigTracker.Owner => _owner;
 
@@ -92,14 +95,28 @@ namespace FatLarva.LiveConfig
             }
 
             _owner = owner;
-            if (captureBaseline == null)
+            _captureBaseline = captureBaseline ?? throw new ArgumentNullException(nameof(captureBaseline));
+            _diff = diff ?? throw new ArgumentNullException(nameof(diff));
+            _captureBaseline();
+            ConfigUpdateLoop.Register(this);
+        }
+
+        public void ResetBaseline()
+        {
+            ConfigUpdateLoop.RequireMainThread();
+            if (_isCollecting || _isPublishing)
             {
-                throw new ArgumentNullException(nameof(captureBaseline));
+                // Keep the current snapshot available until both callback phases have finished.
+                _needsBaselineReset = true;
+                return;
             }
 
-            _diff = diff ?? throw new ArgumentNullException(nameof(diff));
-            captureBaseline();
-            ConfigUpdateLoop.Register(this);
+            if (_owner != null)
+            {
+                _captureBaseline();
+            }
+
+            ClearCurrentChanges();
         }
 
         public IDisposable Subscribe(Action<TChange> callback, bool beforeCallbacks = false)
@@ -143,8 +160,7 @@ namespace FatLarva.LiveConfig
                 return;
             }
 
-            _change = default;
-            _changeTick = NoChangeTick;
+            ClearCurrentChanges();
             _isCollecting = true;
             try
             {
@@ -152,14 +168,14 @@ namespace FatLarva.LiveConfig
             }
             catch (Exception exception)
             {
-                _change = default;
-                _changeTick = NoChangeTick;
+                ClearCurrentChanges();
                 EndPublish();
                 Debug.LogException(exception, _owner);
             }
             finally
             {
                 _isCollecting = false;
+                ApplyDeferredBaselineReset();
             }
         }
 
@@ -185,6 +201,7 @@ namespace FatLarva.LiveConfig
             finally
             {
                 EndPublish();
+                ApplyDeferredBaselineReset();
             }
         }
 
@@ -224,6 +241,30 @@ namespace FatLarva.LiveConfig
                 _callbacks.RemoveAll(subscription => subscription.Callback == null);
                 _needsCompaction = false;
             }
+        }
+
+        private void ApplyDeferredBaselineReset()
+        {
+            if (!_needsBaselineReset || _isPublishing)
+            {
+                return;
+            }
+
+            _needsBaselineReset = false;
+            try
+            {
+                ResetBaseline();
+            }
+            catch (Exception exception)
+            {
+                Debug.LogException(exception, _owner);
+            }
+        }
+
+        private void ClearCurrentChanges()
+        {
+            _change = default;
+            _changeTick = NoChangeTick;
         }
     }
 }

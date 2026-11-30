@@ -42,6 +42,15 @@ namespace FatLarva.LiveConfig
                 return true;
             }
         }
+
+        internal static void DiscardRequests()
+        {
+            lock (Sync)
+            {
+                _pending.Clear();
+                _hasRequests = false;
+            }
+        }
     }
 
     internal sealed class ConfigIdentity : IEqualityComparer<ScriptableObject>
@@ -74,6 +83,7 @@ namespace FatLarva.LiveConfig
         private static double _nextSweep;
         private static int _lastPlayFrame = -1;
         private static bool _isUpdating;
+        private static bool _hasPreparedPlayMode;
 
         internal static long CurrentTick
         {
@@ -94,6 +104,8 @@ namespace FatLarva.LiveConfig
             Undo.undoRedoPerformed += RequestAll;
             if (EditorApplication.isPlayingOrWillChangePlaymode)
             {
+                // A new domain has no old trackers; their constructors will capture the fresh baseline.
+                _hasPreparedPlayMode = true;
                 InstallPlayerLoop();
             }
         }
@@ -115,7 +127,7 @@ namespace FatLarva.LiveConfig
         [InitializeOnEnterPlayMode]
         private static void InitializePlayMode(EnterPlayModeOptions options)
         {
-            _lastPlayFrame = -1;
+            PreparePlayMode();
             InstallPlayerLoop();
         }
 
@@ -124,16 +136,54 @@ namespace FatLarva.LiveConfig
             switch (state)
             {
                 case PlayModeStateChange.ExitingEditMode:
-                    _lastPlayFrame = -1;
+                    PreparePlayMode();
                     InstallPlayerLoop();
                     break;
                 case PlayModeStateChange.EnteredPlayMode:
                     InstallPlayerLoop();
                     break;
                 case PlayModeStateChange.ExitingPlayMode:
-                case PlayModeStateChange.EnteredEditMode:
                     RemovePlayerLoop();
                     break;
+                case PlayModeStateChange.EnteredEditMode:
+                    _hasPreparedPlayMode = false;
+                    RemovePlayerLoop();
+                    break;
+            }
+        }
+
+        private static void PreparePlayMode()
+        {
+            if (_hasPreparedPlayMode)
+            {
+                return;
+            }
+
+            _hasPreparedPlayMode = true;
+            _lastPlayFrame = -1;
+            CurrentTick++;
+            // Drop Edit Mode requests before capture so requests made during or after reset remain pending.
+            ConfigUpdates.DiscardRequests();
+            SweepDeadTrackers();
+            var trackers = new List<IConfigTracker>(Trackers.Count);
+            foreach (var reference in Trackers)
+            {
+                if (reference.TryGetTarget(out var tracker))
+                {
+                    trackers.Add(tracker);
+                }
+            }
+
+            foreach (var tracker in trackers)
+            {
+                try
+                {
+                    tracker.ResetBaseline();
+                }
+                catch (Exception exception)
+                {
+                    Debug.LogException(exception, tracker.Owner);
+                }
             }
         }
 

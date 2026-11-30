@@ -15,16 +15,20 @@ namespace FatLarva.LiveConfig.Generator
 
         private static readonly DiagnosticDescriptor InvalidConfig = new DiagnosticDescriptor(
             "LCFG001", "Invalid LiveConfig declaration", "{0}", "LiveConfig", DiagnosticSeverity.Error, true);
+
         private static readonly DiagnosticDescriptor UnsupportedField = new DiagnosticDescriptor(
             "LCFG002", "Field skipped by LiveConfig", "LiveConfig skipped '{0}': {1}",
             "LiveConfig", DiagnosticSeverity.Warning, true);
+
         private static readonly DiagnosticDescriptor InvalidBranch = new DiagnosticDescriptor(
             "LCFG003", "Invalid LiveConfig branch", "LiveConfig cannot track '{0}': {1}",
             "LiveConfig", DiagnosticSeverity.Error, true);
+
         private static readonly DiagnosticDescriptor InheritedValidation = new DiagnosticDescriptor(
             "LCFG004", "LiveConfig needs an explicit validation hook",
             "'{0}' inherits OnValidate. Provide an OnValidate on this class that preserves the base validation " +
             "behavior and calls MarkLiveConfigDirty().", "LiveConfig", DiagnosticSeverity.Warning, true);
+
         private static readonly HashSet<string> UnityValueTypes = new HashSet<string>(StringComparer.Ordinal)
         {
             "UnityEngine.Vector2", "UnityEngine.Vector3", "UnityEngine.Vector4",
@@ -34,18 +38,46 @@ namespace FatLarva.LiveConfig.Generator
             "UnityEngine.Matrix4x4", "UnityEngine.Hash128", "UnityEngine.RenderingLayerMask"
         };
 
-        private readonly Dictionary<string, ConfigNode> _paths = new Dictionary<string, ConfigNode>(StringComparer.Ordinal);
+        private readonly Dictionary<string, ConfigNode> _paths =
+            new Dictionary<string, ConfigNode>(StringComparer.Ordinal);
 
-        internal INamedTypeSymbol Type { get; }
-        internal List<ConfigNode> Roots { get; }
+        internal INamedTypeSymbol Type
+        {
+            get;
+        }
+
+        internal List<ConfigNode> Roots
+        {
+            get;
+        }
+
         internal int BitCount => _paths.Count;
-        internal bool HasOwnOnValidate { get; }
-        internal bool HasInheritedOnValidate { get; }
+
+        internal bool HasOwnOnValidate
+        {
+            get;
+        }
+
+        internal bool HasInheritedOnValidate
+        {
+            get;
+        }
+
+        internal bool HasOwnOnEnable
+        {
+            get;
+        }
+
+        internal bool HasInheritedOnEnable
+        {
+            get;
+        }
 
         private ConfigSchema(INamedTypeSymbol type, Action<Diagnostic> report)
         {
             Type = type;
             HasOwnOnValidate = FindOnValidate(type);
+            HasOwnOnEnable = type.GetMembers("OnEnable").OfType<IMethodSymbol>().Any(IsOnEnable);
 
             var hierarchy = new List<INamedTypeSymbol>();
             for (var current = type; current != null && !IsScriptableObject(current); current = current.BaseType)
@@ -54,6 +86,7 @@ namespace FatLarva.LiveConfig.Generator
                 if (!SymbolEqualityComparer.Default.Equals(type, current))
                 {
                     HasInheritedOnValidate |= FindOnValidate(current);
+                    HasInheritedOnEnable |= current.GetMembers("OnEnable").OfType<IMethodSymbol>().Any(IsOnEnable);
                 }
             }
 
@@ -83,7 +116,11 @@ namespace FatLarva.LiveConfig.Generator
                 return null;
             }
 
-            var generatedNames = new[] { "Live", "LiveConfigApi", "_liveConfigApi", "MarkLiveConfigDirty", "Field", "ChangeSet" };
+            var generatedNames = new[]
+            {
+                "Live", "LiveConfigApi", "_liveConfigApi", "MarkLiveConfigDirty", "InitializeLiveConfig", "Field",
+                "ChangeSet"
+            };
             for (var type = config; type != null && !IsScriptableObject(type); type = type.BaseType)
             {
                 var conflict = generatedNames.FirstOrDefault(name => type.GetMembers(name).Length != 0);
@@ -91,6 +128,16 @@ namespace FatLarva.LiveConfig.Generator
                 {
                     report(Diagnostic.Create(InvalidConfig, config.Locations.FirstOrDefault(),
                         $"'{config.Name}' already declares or inherits a member that conflicts with generated member '{conflict}'."));
+                    return null;
+                }
+
+                var invalidOnEnable = type.GetMembers("OnEnable").FirstOrDefault(member =>
+                    !(member is IMethodSymbol method) || !IsOnEnable(method));
+                if (invalidOnEnable != null)
+                {
+                    report(Diagnostic.Create(InvalidConfig, config.Locations.FirstOrDefault(),
+                        $"'{config.Name}' declares or inherits an incompatible OnEnable member on '{type.Name}'. " +
+                        "LiveConfig requires OnEnable to be an ordinary, non-generic instance void method without parameters."));
                     return null;
                 }
             }
@@ -134,6 +181,26 @@ namespace FatLarva.LiveConfig.Generator
             return node;
         }
 
+        internal static bool IsOnEnable(IMethodSymbol method)
+        {
+            return method.Name == "OnEnable" && method.MethodKind == MethodKind.Ordinary && !method.IsStatic &&
+                   method.Arity == 0 && method.Parameters.IsEmpty && method.ReturnsVoid;
+        }
+
+        internal static string LogicalName(IFieldSymbol field)
+        {
+            var name = (field.AssociatedSymbol?.Name ?? field.Name).TrimStart('_');
+            return name.Length == 0 ? field.Name : char.ToUpperInvariant(name[0]) + name.Substring(1);
+        }
+
+        internal static bool IsSerializedField(IFieldSymbol field)
+        {
+            return !field.IsStatic && !field.IsReadOnly && !HasAttribute(field, "System.NonSerializedAttribute")
+                   && ((field.DeclaredAccessibility == Accessibility.Public && !field.IsImplicitlyDeclared)
+                       || HasAttribute(field, "UnityEngine.SerializeField")
+                       || HasAttribute(field, "UnityEngine.SerializeReference"));
+        }
+
         private static bool DerivesFrom(INamedTypeSymbol type, INamedTypeSymbol expected)
         {
             for (var current = type; current != null; current = current.BaseType)
@@ -158,25 +225,11 @@ namespace FatLarva.LiveConfig.Generator
                 .Any(x => !x.IsStatic && x.Arity == 0 && x.Parameters.Length == 0);
         }
 
-        internal static string LogicalName(IFieldSymbol field)
-        {
-            var name = (field.AssociatedSymbol?.Name ?? field.Name).TrimStart('_');
-            return name.Length == 0 ? field.Name : char.ToUpperInvariant(name[0]) + name.Substring(1);
-        }
-
-        internal static bool IsSerializedField(IFieldSymbol field)
-        {
-            return !field.IsStatic && !field.IsReadOnly && !HasAttribute(field, "System.NonSerializedAttribute")
-                && ((field.DeclaredAccessibility == Accessibility.Public && !field.IsImplicitlyDeclared)
-                    || HasAttribute(field, "UnityEngine.SerializeField")
-                    || HasAttribute(field, "UnityEngine.SerializeReference"));
-        }
-
         private static bool IsUserStruct(ITypeSymbol type)
         {
             return type is INamedTypeSymbol named && named.TypeKind == TypeKind.Struct && named.Arity == 0
-                && !named.IsRefLikeType && HasAttribute(named, "System.SerializableAttribute")
-                && !UnityValueTypes.Contains(named.ToDisplayString()) && !IsValueLeaf(named);
+                   && !named.IsRefLikeType && HasAttribute(named, "System.SerializableAttribute")
+                   && !UnityValueTypes.Contains(named.ToDisplayString()) && !IsValueLeaf(named);
         }
 
         private static bool IsValueLeaf(ITypeSymbol type)
@@ -202,13 +255,17 @@ namespace FatLarva.LiveConfig.Generator
             if (type is INamedTypeSymbol named && named.TypeKind == TypeKind.Enum)
             {
                 return named.EnumUnderlyingType.SpecialType != SpecialType.System_Int64
-                    && named.EnumUnderlyingType.SpecialType != SpecialType.System_UInt64;
+                       && named.EnumUnderlyingType.SpecialType != SpecialType.System_UInt64;
             }
 
             return UnityValueTypes.Contains(type.ToDisplayString()) || IsUnityObject(type);
         }
 
-        private static List<ConfigNode> ReadFields(IEnumerable<IFieldSymbol> fields, string prefix, Action<Diagnostic> report)
+        private static List<ConfigNode> ReadFields(
+            IEnumerable<IFieldSymbol> fields,
+            string prefix,
+            Action<Diagnostic> report
+        )
         {
             var nodes = new List<ConfigNode>();
             var names = new HashSet<string>(StringComparer.Ordinal);
@@ -222,7 +279,8 @@ namespace FatLarva.LiveConfig.Generator
                 {
                     if (tracksChildren)
                     {
-                        report(Diagnostic.Create(InvalidBranch, location, path, "[TrackChildren] requires a serialized instance field."));
+                        report(Diagnostic.Create(InvalidBranch, location, path,
+                            "[TrackChildren] requires a serialized instance field."));
                     }
 
                     continue;
@@ -245,13 +303,15 @@ namespace FatLarva.LiveConfig.Generator
 
                 if (tracksChildren && !isStruct)
                 {
-                    report(Diagnostic.Create(InvalidBranch, location, path, "[TrackChildren] requires a custom [Serializable] struct."));
+                    report(Diagnostic.Create(InvalidBranch, location, path,
+                        "[TrackChildren] requires a custom [Serializable] struct."));
                     continue;
                 }
 
                 if (!names.Add(name))
                 {
-                    report(Diagnostic.Create(InvalidBranch, location, path, "multiple serialized fields resolve to this name."));
+                    report(Diagnostic.Create(InvalidBranch, location, path,
+                        "multiple serialized fields resolve to this name."));
                     continue;
                 }
 
@@ -288,15 +348,50 @@ namespace FatLarva.LiveConfig.Generator
 
     internal sealed class ConfigNode
     {
-        internal IFieldSymbol Symbol { get; }
-        internal string Name { get; }
-        internal string LogicalPath { get; }
-        internal List<ConfigNode> Children { get; }
-        internal bool TracksChildren { get; }
-        internal int Bit { get; set; } = -1;
-        internal string ReaderName { get; set; }
+        internal IFieldSymbol Symbol
+        {
+            get;
+        }
 
-        internal ConfigNode(IFieldSymbol symbol, string name, string logicalPath, List<ConfigNode> children, bool tracksChildren)
+        internal string Name
+        {
+            get;
+        }
+
+        internal string LogicalPath
+        {
+            get;
+        }
+
+        internal List<ConfigNode> Children
+        {
+            get;
+        }
+
+        internal bool TracksChildren
+        {
+            get;
+        }
+
+        internal int Bit
+        {
+            get;
+            set;
+        } = -1;
+
+        internal string ReaderName
+        {
+            get;
+            set;
+        }
+
+        internal ConfigNode(
+            IFieldSymbol symbol,
+            string name,
+            string logicalPath,
+            List<ConfigNode> children,
+            bool tracksChildren
+        )
         {
             Symbol = symbol;
             Name = name;
