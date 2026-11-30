@@ -326,16 +326,7 @@ namespace FatLarva.LiveConfig.Generator
             foreach (var binding in sources)
             {
                 WriteSubscriptionStart(source, binding);
-                foreach (var field in binding.Fields)
-                {
-                    WriteChangeCheck(source, binding, field.Bit, AssignField(binding, field));
-                }
-
-                foreach (var method in binding.MethodValues())
-                {
-                    WriteChangeCheck(source, binding, method.Bit, $"{MethodValue(binding, method)} = {ReadValue(binding, method)};");
-                }
-
+                WriteValueUpdates(source, binding);
                 WriteSubscriptionEnd(source, true);
                 if (binding.Methods.Count != 0)
                 {
@@ -368,11 +359,42 @@ namespace FatLarva.LiveConfig.Generator
             source.AppendLine("            {");
         }
 
-        private static void WriteChangeCheck(StringBuilder source, BindingSource binding, int bit, string statement)
+        private static void WriteValueUpdates(StringBuilder source, BindingSource binding)
+        {
+            var assignments = binding.Fields.Select(field =>
+                    new { Target = field, Destination = "this." + EmitterHelpers.Id(field.MemberName) })
+                .Concat(binding.MethodValues().Select(method =>
+                    new { Target = method, Destination = MethodValue(binding, method) }));
+            foreach (var group in assignments.GroupBy(assignment => assignment.Target.Bit))
+            {
+                var targets = group.ToArray();
+                var value = ReadValue(binding, targets[0].Target);
+                var statements = new List<string>();
+                if (targets.Length > 1)
+                {
+                    statements.Add($"var value = {value};");
+                    value = "value";
+                }
+
+                statements.AddRange(targets.Select(target => $"{target.Destination} = {value};"));
+                WriteChangeCheck(source, binding, group.Key, statements.ToArray());
+            }
+        }
+
+        private static void WriteChangeCheck(
+            StringBuilder source,
+            BindingSource binding,
+            int bit,
+            params string[] statements
+        )
         {
             source.AppendLine($"                if ({binding.LocalName}.Live.HasChanged(changes, {bit}))");
             source.AppendLine("                {");
-            source.AppendLine($"                    {statement}");
+            foreach (var statement in statements)
+            {
+                source.AppendLine($"                    {statement}");
+            }
+
             source.AppendLine("                }");
         }
 
