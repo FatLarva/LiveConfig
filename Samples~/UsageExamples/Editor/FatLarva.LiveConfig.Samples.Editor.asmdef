@@ -1,0 +1,6 @@
+{
+  "name": "FatLarva.LiveConfig.Samples.Editor",
+  "rootNamespace": "FatLarva.LiveConfig.Samples",
+  "references": ["FatLarva.LiveConfig.Samples.Configs", "FatLarva.LiveConfig.Samples.Consumers", "FatLarva.LiveConfig.Editor"],
+  "includePlatforms": ["Editor"]
+}

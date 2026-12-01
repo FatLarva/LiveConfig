@@ -1,0 +1,5 @@
+{
+  "name": "FatLarva.LiveConfig.Samples.Consumers",
+  "rootNamespace": "FatLarva.LiveConfig.Samples",
+  "references": ["FatLarva.LiveConfig.Samples.Configs", "FatLarva.LiveConfig.Editor"]
+}

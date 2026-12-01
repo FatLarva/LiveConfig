@@ -10,7 +10,7 @@ Use `[LiveConfig]`, `[TrackChildren]`, and `[TrackChange]` in shared code. The c
 - A serialized `[Serializable]` struct is tracked as one field by default. Put `[TrackChildren]` on a struct field to expose typed IDs for its children. Use the attribute on each branch that should expose its own children.
 - A `[SerializeReference]` field is tracked as one field. This covers a single managed reference and one-dimensional arrays or `List<T>` of managed references. A change inside the serialized graph reports the field's ID.
 - Bindings use case-sensitive paths such as `Aim.Spread`. Each segment is the serialized field name with leading underscores removed and its first character capitalized. For a serialized auto-property, use the property name.
-- If the class supplies or inherits `OnValidate`, provide an explicit hook that preserves the existing validation and calls the generated `MarkLiveConfigDirty()`. Use `config.Live.RequestDiff()` after modifying a config directly in C#.
+- If the class supplies or inherits `OnValidate`, provide an explicit hook that preserves the existing validation and calls the generated `MarkLiveConfigDirty()`. A custom authoring tool that modifies a config's managed data directly calls `config.Live.RequestDiff()` after its write. Gameplay consumers read the config through getters.
 - The generator adds `OnEnable` to capture the loaded values and start tracking automatically. If the config declares its own `OnEnable`, call `InitializeLiveConfig()` directly inside that method, after initializing its values. Missing this call is analyzer error `LCFG005`. An inherited `OnEnable` also requires an explicit hook that preserves the base initialization and calls the initializer.
 - Entering Play Mode refreshes the baseline for already tracked configs, including when domain reload is disabled. Loading a config later initializes it through `OnEnable`. Initialization clears old change flags and preserves existing subscriptions; consumers do not need to access `Live` in advance.
 - Validation and targeted Editor property-change events schedule a comparison, including when Undo or Redo publishes a property change for the config. Multiple requests for an instance in one processing phase compare its final values to the baseline. Unity object fields compare references. Ordinary serialized collections and inline mutable classes outside a managed-reference graph remain unsupported.
@@ -43,7 +43,9 @@ public interface IFirePattern
 [Serializable]
 public sealed class BurstPattern : IFirePattern
 {
-    public int Shots = 3;
+    [SerializeField] private int _shots = 3;
+
+    public int Shots => _shots;
 }
 
 [LiveConfig]
@@ -60,14 +62,16 @@ Editing `Shots`, replacing the instance or its concrete type, or assigning `null
 ```csharp
 #if UNITY_EDITOR
 bool patternChanged = config.Live.HasChanged(FireConfig.Field.Pattern);
-using var subscription = config.Live.Subscribe(FireConfig.Field.Pattern, _ =>
+var subscription = config.Live.Subscribe(FireConfig.Field.Pattern, _ =>
 {
     Debug.Log("Fire pattern changed.");
 });
 #endif
 ```
 
-Use `"Pattern"` for a `[TrackChange]` binding. `"Pattern.Shots"` is outside the generated schema, and `[TrackChildren]` on the reference produces `LCFG003`. For a direct C# mutation inside the graph, call `config.Live.RequestDiff()` on the owning config after the write.
+Keep the returned subscription handle for the consumer's lifetime and dispose it during teardown.
+
+Use `"Pattern"` for a `[TrackChange]` binding. `"Pattern.Shots"` is outside the generated schema, and `[TrackChildren]` on the reference produces `LCFG003`. An authoring tool that directly modifies managed data inside the graph calls `config.Live.RequestDiff()` on the owning config after its write. Applied `SerializedObject` edits use Unity's normal change notifications.
 
 ## Poll changes in Update
 
@@ -95,18 +99,21 @@ private void Update()
 #endif
 ```
 
-You can also call `_weaponConfig.Live.HasChanged(...)` directly. Polling needs no consumer initialization, subscription handle, or consumer-side cleanup; the registry holds weak references to trackers owned by their configs.
+You can also call `_weaponConfig.Live.HasChanged(...)` directly. Polling needs no tracking setup, subscription handle, or consumer-side cleanup; the registry holds weak references to trackers owned by their configs. Initialize the consumer's own cached values through ordinary getter reads before its first frame, including in Player builds.
 
 All readers see the same published change set for the Play Mode frame. An unchanged next frame returns `false` from `HasChanges`. `Live.Changes` returns the immutable set of changed IDs, including nested views such as `Live.Changes.Aim`. `Live.GetChanges()` enumerates the changed top-level IDs. A retained snapshot keeps its flags after the next frame. Read field values from the config itself.
 
 Polling and callbacks use the same comparison. For each batch, generated field assignments across all affected configs run before subscriber callbacks and bound methods. The batch finishes before consumer `Update` methods. Requests received after dispatch takes its batch, including requests from callbacks, wait for the next processing phase. While Play Mode is paused, the last change set stays current until Play resumes or you step a frame. Edit Mode measures the change set's lifetime in Editor updates.
 
-After a direct C# write, call `config.Live.RequestDiff()` to schedule comparison. Polling reads the stored result. The Play Mode hook runs immediately before `Update.ScriptRunBehaviourUpdate` in the current PlayerLoop. Retain that phase and the LiveConfig hook when customizing the loop.
+When an authoring tool writes directly to managed data, `config.Live.RequestDiff()` schedules comparison; polling reads the stored result. The Play Mode hook runs immediately before `Update.ScriptRunBehaviourUpdate` in the current PlayerLoop. Retain that phase and the LiveConfig hook when customizing the loop.
 
 ## Subscribe to changes
 
+These registrations illustrate the available filters. In a component, keep the returned `IDisposable` handles in fields and dispose them in `OnDisable`. A plain C# consumer disposes its handles when its owner releases it. The usage sample shows the complete lifecycle.
+
 ```csharp
-using var all = config.Live.Subscribe(changes =>
+#if UNITY_EDITOR
+var all = config.Live.Subscribe(changes =>
 {
     foreach (var field in changes.GetChanges())
     {
@@ -121,9 +128,10 @@ using var all = config.Live.Subscribe(changes =>
         }
     }
 });
-using var aim = config.Live.SubscribeAim(OnAimChanged);
-using var spread = config.Live.Subscribe(WeaponConfig.AimField.Spread, OnAimSpreadChanged);
-using var group = config.Live.Subscribe(OnWeaponChanged, WeaponConfig.Field.Damage, WeaponConfig.Field.Aim);
+var aim = config.Live.SubscribeAim(OnAimChanged);
+var spread = config.Live.Subscribe(WeaponConfig.AimField.Spread, OnAimSpreadChanged);
+var group = config.Live.Subscribe(OnWeaponChanged, WeaponConfig.Field.Damage, WeaponConfig.Field.Aim);
+#endif
 ```
 
 `Live` is the config's entry point for polling, subscriptions, and explicit comparison requests. The config initializes it in `OnEnable` and creates it on first access if needed earlier. Access it on the Editor thread. The generated `OnValidate` queues a comparison against the existing baseline. `Live` and the rest of the generated code exist only in the Editor. Disposing a subscription removes its callback. The config remains available for polling while it is alive.
@@ -134,17 +142,25 @@ The root view contains changed top-level IDs, including the ID of a changed bran
 
 On a partial consumer class, put `[TrackChange(nameof(_weaponConfig), "Aim.Spread")]` on a writable instance field with the exact value type. Call the generated `SetupLiveConfig()` after assigning the configs and `DisposeLiveConfig()` when the consumer is disabled or disposed. The generated code owns the subscriptions for every config named in the consumer's attributes. Setup initializes bound fields immediately. Calling setup again replaces the existing subscriptions, and disposal is safe to repeat.
 
-For a MonoBehaviour, use the following lifecycle hooks inside `#if UNITY_EDITOR`.
+For a MonoBehaviour, keep ordinary initialization in `OnEnable` and guard the tracking calls:
 
 ```csharp
+[TrackChange(nameof(_weaponConfig), "Aim.Spread")]
+private float _aimSpread;
+
 private void OnEnable()
 {
+    _aimSpread = _weaponConfig.Aim.Spread;
+#if UNITY_EDITOR
     SetupLiveConfig();
+#endif
 }
 
 private void OnDisable()
 {
+#if UNITY_EDITOR
     DisposeLiveConfig();
+#endif
 }
 ```
 
@@ -154,6 +170,10 @@ Put `[TrackChange(nameof(_weaponConfig), "Aim")]` on an instance `void` method w
 
 Bindings read accessible fields and corresponding properties directly. Other paths use readers on `Live` named after the field path. When the config is in a referenced assembly, exported path metadata on `Live` supplies the change bit and reader method. Within one compilation, both generated parts use the source schema, so generation order does not affect binding.
 
-## Rebuild or try the demo
+## Build and try the samples
 
-Open **Tools > Source Gen Builder** and build the **LiveConfig** profile. It installs `LiveConfig.Attributes.dll` for Editor and Player compilation and `LiveConfig.Generator.dll` as a Roslyn analyzer in `Assets/GeneratorsAndAnalyzers/`. Open `Assets/LiveConfigDemo/LiveConfigDemo.unity`, then edit `Assets/LiveConfigDemo/WeaponConfig.asset` while watching the Console. The demo uses generated bindings and callbacks for `Aim`. During Play Mode it also polls the whole `HipFire` branch and its `Spread` field in `Update`.
+Import **Source Generator Setup** from LiveConfig's **Samples** section in Package Manager, then follow its [setup instructions](../Samples~/SourceGeneratorSetup/README.md). Open **Tools > Source Gen Builder** and build the **LiveConfig** profile. It installs `LiveConfig.Attributes.dll` for Editor and Player compilation and `LiveConfig.Generator.dll` as a Roslyn analyzer in `Assets/GeneratorsAndAnalyzers/`.
+
+After Unity finishes compiling, import **Usage Examples** and open `Assets/Samples/LiveConfig/<version>/Usage Examples/Scenes/LiveConfigExamples.unity`. The included prefab already references the sample configs in the adjacent `Data` folder. Edit those assets in the Inspector while watching the Console. Enter Play Mode for polling; the enabled `ExecuteAlways` examples also demonstrate subscriptions and bindings in Edit Mode. Follow the sample's [usage guide](../Samples~/UsageExamples/README.md) for nested branches, atomic structs, serialized auto-properties, multiple configs, inherited lifecycle hooks, plain C# consumers, and managed references.
+
+The sample ships ready to run. To restore pristine examples, first save any local changes you want to keep outside the imported sample folder, then reimport **Usage Examples** through Package Manager. Rebuild the Source Gen Builder profile after changing or updating generator source.

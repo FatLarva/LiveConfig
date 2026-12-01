@@ -4,7 +4,102 @@
 
 Live-edit Unity `ScriptableObject` configs with typed change tracking, subscriptions, and automatic bindings powered by source generators.
 
-Tune settings in the Inspector and expose read-only values to gameplay code. LiveConfig runs in the Unity Editor, including Play Mode.
+Tune serialized settings in the Inspector and expose read-only getters to gameplay code. LiveConfig compares the final values and tells each consumer which fields or branches changed. Tracking runs in the Unity Editor, including Play Mode. Player builds use the config's ordinary values and initialization code.
+
+## Features
+
+- Poll the current frame with `Live.HasChanges`, `HasChanged`, `Changes`, and `GetChanges()`.
+- Subscribe to a whole config, one field, a nested branch, or a group of fields.
+- Bind consumer fields and methods with `[TrackChange]`, including consumers that use several configs.
+- Choose atomic structs or expose nested field IDs with `[TrackChildren]`.
+- Track `[SerializeReference]` objects, lists, and arrays as atomic fields, including edits inside their serialized graphs.
+- Initialize tracking from config `OnEnable` and check custom lifecycle hooks with analyzers.
+- React to Inspector edits and Undo/Redo in Edit Mode and Play Mode.
+
+## Requirements
+
+- Unity 6000.6 or newer. Development and verification use Unity 6000.6.8f1.
+- [Source Gen Builder](https://github.com/FatLarva/unity-sourcegen-builder) to build and install the generator profile.
+- A .NET SDK, either bundled with Unity or installed separately. The initial generator build also needs access to its NuGet dependencies.
+
+The package contains generator source. Build the supplied profile before importing the usage examples or adding `[LiveConfig]` to project scripts.
+
+## Install and configure
+
+1. In **Window > Package Manager**, add Source Gen Builder from its Git URL:
+
+   ```text
+   https://github.com/FatLarva/unity-sourcegen-builder.git
+   ```
+
+2. Add LiveConfig from its Git URL:
+
+   ```text
+   https://github.com/FatLarva/LiveConfig.git
+   ```
+
+3. Select **LiveConfig** in Package Manager and import the **Source Generator Setup** sample.
+4. Create a Source Gen Builder **Settings** asset through **Assets > Create > Source Gen Builder > Settings**, or use the project's existing settings. Add the imported **LiveConfig** profile to its profiles list.
+5. Open **Tools > Source Gen Builder**, assign those settings, and run **Build All**. Wait for Unity to finish compiling. Reuse an existing LiveConfig profile if the project already has one.
+6. Import the **Usage Examples** sample. Open `Assets/Samples/LiveConfig/<version>/Usage Examples/Scenes/LiveConfigExamples.unity` and follow the sample's [README](Samples~/UsageExamples/README.md). The sample includes configured assets and a wired prefab, ready to run.
+
+The profile resolves generator source from `Packages/com.fatlarva.liveconfig/Generator~`. It installs the authoring attributes and Roslyn generator into `Assets/GeneratorsAndAnalyzers`. Source Gen Builder configures their Unity import settings.
+
+To restore pristine examples, first save any local changes you want to keep outside the imported sample folder, then reimport **Usage Examples** through Package Manager.
+
+## Declare a read-only config
+
+```csharp
+using FatLarva.LiveConfig;
+using UnityEngine;
+
+[CreateAssetMenu(menuName = "Game/Weapon Config")]
+[LiveConfig]
+public sealed partial class WeaponConfig : ScriptableObject
+{
+    [SerializeField] private int _damage = 10;
+
+    public int Damage => _damage;
+}
+```
+
+The generated config API lives under `config.Live`. Polling requires no subscription or consumer setup:
+
+```csharp
+#if UNITY_EDITOR
+private void Update()
+{
+    if (_weaponConfig.Live.HasChanged(WeaponConfig.Field.Damage))
+    {
+        RefreshDamageDisplay(_weaponConfig.Damage);
+    }
+}
+#endif
+```
+
+For automatic binding, annotate a writable field or a one-argument `void` method on a partial consumer:
+
+```csharp
+[TrackChange(nameof(_weaponConfig), "Damage")]
+private int _cachedDamage;
+```
+
+Initialize the cached value from `_weaponConfig.Damage` in ordinary code so it also works in a Player. In Editor code, call generated `SetupLiveConfig()` after assigning config references and `DisposeLiveConfig()` when the consumer is disabled or disposed. The generated methods own their subscription handles. The usage sample includes MonoBehaviour and plain C# lifetimes.
+
+## Behavior
+
+In Play Mode, queued changes are compared before `MonoBehaviour.Update`. Polling and subscriptions share the resulting change set for that frame. Reads do not consume flags. In Edit Mode, comparison and dispatch run from the Editor update loop. Paused Play Mode retains its last snapshot until another game frame runs, including a single-frame step.
+
+Config changes normally come from the Inspector. Custom authoring tools can use `SerializedObject` and apply property changes through Unity. A tool that directly mutates managed data must request a comparison with `config.Live.RequestDiff()` after its write. Gameplay consumers keep read-only access to the config.
+
+## Documentation and samples
+
+| Resource | Contents |
+| --- | --- |
+| [Usage guide](Documentation~/LiveConfig.md) | Config declarations, polling, subscriptions, binding paths, and lifecycle requirements. |
+| [Architecture](Documentation~/Architecture.md) | Notification sources, snapshots, phase ordering, lifetime, threading, and limitations. |
+| [Source Generator Setup](Samples~/SourceGeneratorSetup/README.md) | Build profile, installation paths, and setup troubleshooting. |
+| [Usage Examples](Samples~/UsageExamples/README.md) | Runnable examples with read-only configs, nested branches, managed references, and custom authoring UI. |
 
 ## License
 

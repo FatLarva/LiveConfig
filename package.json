@@ -2,6 +2,28 @@
   "name": "com.fatlarva.liveconfig",
   "version": "0.1.0",
   "displayName": "LiveConfig",
-  "description": "Typed change tracking for ScriptableObject configuration in the Unity Editor.",
-  "unity": "6000.6"
+  "description": "Live-edit Unity ScriptableObject configs with typed change tracking, subscriptions, and automatic bindings powered by source generators.",
+  "unity": "6000.6",
+  "license": "MIT",
+  "documentationUrl": "https://github.com/FatLarva/LiveConfig#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/FatLarva/LiveConfig.git"
+  },
+  "author": {
+    "name": "Ilya Sakhatskiy",
+    "url": "https://github.com/FatLarva"
+  },
+  "samples": [
+    {
+      "displayName": "Source Generator Setup",
+      "description": "Source Gen Builder profile for building and installing the LiveConfig authoring attributes and generator.",
+      "path": "Samples~/SourceGeneratorSetup"
+    },
+    {
+      "displayName": "Usage Examples",
+      "description": "Inspector-authored configs, polling, subscriptions, automatic bindings, managed references, and lifecycle hooks, with a runnable demo scene.",
+      "path": "Samples~/UsageExamples"
+    }
+  ]
 }

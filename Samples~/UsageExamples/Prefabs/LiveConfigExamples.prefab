@@ -1,0 +1,118 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &8023095989735024760
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 7891866586449014539}
+  - component: {fileID: 2706002953517026360}
+  - component: {fileID: 2601067496321483684}
+  - component: {fileID: 1437018761322116409}
+  - component: {fileID: 5053004314413582434}
+  - component: {fileID: 8128130350624119968}
+  - component: {fileID: 299015996670568904}
+  m_Layer: 0
+  m_Name: LiveConfigExamples
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &7891866586449014539
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8023095989735024760}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &2706002953517026360
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8023095989735024760}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8af8469434bbf8b44a2540dfa642fd6d, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: FatLarva.LiveConfig.Samples.Consumers::FatLarva.LiveConfig.Samples.PollingExample
+  _weaponConfig: {fileID: 11400000, guid: 18b5ced049c0ad2419ac768117ecc92e, type: 2}
+--- !u!114 &2601067496321483684
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8023095989735024760}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9290bf915e5de5440866d8b144358fda, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: FatLarva.LiveConfig.Samples.Consumers::FatLarva.LiveConfig.Samples.SubscriptionExample
+  _weaponConfig: {fileID: 11400000, guid: 18b5ced049c0ad2419ac768117ecc92e, type: 2}
+--- !u!114 &1437018761322116409
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8023095989735024760}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8b37d51c51b8104499f5b522eef06345, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: FatLarva.LiveConfig.Samples.Consumers::FatLarva.LiveConfig.Samples.BindingExample
+  _weaponConfig: {fileID: 11400000, guid: 18b5ced049c0ad2419ac768117ecc92e, type: 2}
+  _presentationConfig: {fileID: 11400000, guid: 65963270e15924343b8e9834226cd23a, type: 2}
+--- !u!114 &5053004314413582434
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8023095989735024760}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2b31986005333cf46aeff641bae09edc, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: FatLarva.LiveConfig.Samples.Consumers::FatLarva.LiveConfig.Samples.ManagedReferenceExample
+  _config: {fileID: 11400000, guid: d4a6bb8dcc318974e845852d116f5883, type: 2}
+--- !u!114 &8128130350624119968
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8023095989735024760}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 42211dd36cd4e9d47b51e5e4d15f955b, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: FatLarva.LiveConfig.Samples.Consumers::FatLarva.LiveConfig.Samples.LifecycleExample
+  _config: {fileID: 11400000, guid: 31af8df49c9e31f4da321a4372f507a0, type: 2}
+--- !u!114 &299015996670568904
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8023095989735024760}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a121311ef83d88642acb9d10eb3859bc, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: FatLarva.LiveConfig.Samples.Consumers::FatLarva.LiveConfig.Samples.PlainConsumerExample
+  _weaponConfig: {fileID: 11400000, guid: 18b5ced049c0ad2419ac768117ecc92e, type: 2}
