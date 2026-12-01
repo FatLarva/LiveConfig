@@ -1,0 +1,25 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 35d9f023c5bb94b42b8a48e12547d0af, type: 3}
+  m_Name: LiveConfig
+  m_EditorClassIdentifier: SourceGenBuilder.Editor::SourceGenBuilder.Editor.SourceGeneratorProfile
+  _displayName: LiveConfig
+  _sourceRoot: Packages/com.fatlarva.liveconfig/Generator~
+  _extraBuildArgs: 
+  _dependencies:
+  - _csprojPath: Attributes/LiveConfig.Attributes.csproj
+    _installDllPath: Assets/GeneratorsAndAnalyzers/LiveConfig.Attributes.dll
+    _dllType: 0
+  _generator:
+    _csprojPath: Generator/LiveConfig.Generator.csproj
+    _installDllPath: Assets/GeneratorsAndAnalyzers/LiveConfig.Generator.dll
+    _dllType: 1
