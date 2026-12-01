@@ -20,7 +20,7 @@ namespace FatLarva.LiveConfig
                 return;
             }
 
-            ConfigUpdateLoop.RequireMainThread();
+            ConfigThread.RequireMainThread();
             _subscriptions.Add(subscription);
         }
 
@@ -32,7 +32,7 @@ namespace FatLarva.LiveConfig
                 return;
             }
 
-            ConfigUpdateLoop.RequireMainThread();
+            ConfigThread.RequireMainThread();
             _subscriptions = null;
             List<Exception> failures = null;
             for (int index = subscriptions.Count - 1; index >= 0; index--)

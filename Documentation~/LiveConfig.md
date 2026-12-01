@@ -1,6 +1,8 @@
 # LiveConfig
 
-LiveConfig tracks final serialized values on `ScriptableObject` instances from their `OnEnable`. It supports polling and subscriptions in the Unity Editor. During Play Mode it processes queued changes once per frame before `MonoBehaviour.Update`; in Edit Mode it processes them on the next Editor update. Use `[LiveConfig]`, `[TrackChildren]`, and `[TrackChange]` directly in shared code. The compiler omits their applications from Player metadata. Wrap calls to generated methods and Editor handlers in `#if UNITY_EDITOR`. Keep Player initialization in ordinary project code.
+LiveConfig tracks changes to serialized `ScriptableObject` values in the Unity Editor. Poll `Live` from `Update`, subscribe to selected changes, or bind consumer members with attributes. LiveConfig processes queued changes before `MonoBehaviour.Update` in Play Mode and during the next processing phase of `EditorApplication.update` in Edit Mode.
+
+Use `[LiveConfig]`, `[TrackChildren]`, and `[TrackChange]` in shared code. The compiler omits their applications from Player metadata. Wrap calls to generated methods and Editor handlers in `#if UNITY_EDITOR`. Keep Player initialization in ordinary project code. See [Architecture](Architecture.md) for event handling, ordering, lifetimes, and verification scenarios.
 
 ## Define a config
 
@@ -10,7 +12,7 @@ LiveConfig tracks final serialized values on `ScriptableObject` instances from t
 - If the class supplies or inherits `OnValidate`, provide an explicit hook that preserves the existing validation and calls the generated `MarkLiveConfigDirty()`. Use `config.Live.RequestDiff()` after modifying a config directly in C#.
 - The generator adds `OnEnable` to capture the loaded values and start tracking automatically. If the config declares its own `OnEnable`, call `InitializeLiveConfig()` directly inside that method, after initializing its values. Missing this call is analyzer error `LCFG005`. An inherited `OnEnable` also requires an explicit hook that preserves the base initialization and calls the initializer.
 - Entering Play Mode refreshes the baseline for already tracked configs, including when domain reload is disabled. Loading a config later initializes it through `OnEnable`. Initialization clears old change flags and preserves existing subscriptions; consumers do not need to access `Live` in advance.
-- Undo, Redo, and validation schedule a comparison on the main thread. Multiple requests for an instance in one update compare the final value to the baseline. Unity object fields compare references. Unsupported serialized collections, reference graphs, and mutable reference types produce diagnostics and are skipped.
+- Validation and targeted Editor property-change events schedule a comparison, including when Undo or Redo publishes a property change for the config. Multiple requests for an instance in one processing phase compare its final values to the baseline. Unity object fields compare references. Unsupported serialized collections, reference graphs, and mutable reference types produce diagnostics and are skipped.
 
 If the config already has an `OnEnable`, keep its normal initialization and add the Editor hook:
 
@@ -52,11 +54,11 @@ private void Update()
 
 You can also call `_weaponConfig.Live.HasChanged(...)` directly. Polling needs no consumer initialization, subscription handle, or consumer-side cleanup; the registry holds weak references to trackers owned by their configs.
 
-All readers see the same change set for the Play Mode frame. Reading it does not consume or reset flags, and an unchanged next frame returns `false`. `Live.Changes` returns the complete immutable snapshot, including nested views such as `Live.Changes.Aim`. `Live.GetChanges()` enumerates the changed top-level field IDs. A retained snapshot remains valid after the next frame.
+All readers see the same published change set for the Play Mode frame. An unchanged next frame returns `false` from `HasChanges`. `Live.Changes` returns the immutable set of changed IDs, including nested views such as `Live.Changes.Aim`. `Live.GetChanges()` enumerates the changed top-level IDs. A retained snapshot keeps its flags after the next frame. Read field values from the config itself.
 
-Polling and callbacks use the same comparison. All generated field assignments run before callbacks, and callbacks finish before consumer `Update` methods. Changes queued after this phase, including changes made by callbacks, are processed on the next frame. While Play Mode is paused, Editor updates do not advance the change set; resume or step to process pending changes. In Edit Mode the scope is one Editor update rather than a game frame.
+Polling and callbacks use the same comparison. For each batch, generated field assignments across all affected configs run before subscriber callbacks and bound methods. The batch finishes before consumer `Update` methods. Requests received after dispatch takes its batch, including requests from callbacks, wait for the next processing phase. While Play Mode is paused, the last change set stays current until Play resumes or you step a frame. Edit Mode measures the change set's lifetime in Editor updates.
 
-Direct C# writes still require `config.Live.RequestDiff()` to schedule comparison; polling reads do not perform a diff. The PlayerLoop hook is inserted into the current loop immediately before `Update.ScriptRunBehaviourUpdate`, preserving other systems. A custom loop must retain that phase for this ordering to apply.
+After a direct C# write, call `config.Live.RequestDiff()` to schedule comparison. Polling reads the stored result. The Play Mode hook runs immediately before `Update.ScriptRunBehaviourUpdate` in the current PlayerLoop. Retain that phase and the LiveConfig hook when customizing the loop.
 
 ## Subscribe to changes
 
@@ -81,9 +83,9 @@ using var spread = config.Live.Subscribe(WeaponConfig.AimField.Spread, OnAimSpre
 using var group = config.Live.Subscribe(OnWeaponChanged, WeaponConfig.Field.Damage, WeaponConfig.Field.Aim);
 ```
 
-`Live` is the config's single entry point for tracking. Its object is initialized by the config's `OnEnable` and reused, with lazy creation as a fallback for earlier access. Polling, subscriptions, explicit comparison requests, and generated binding helpers all live there. Access it on the Editor thread. The generated `OnValidate` only queues a comparison; it does not reset the baseline. `Live` and the rest of the generated code exist only in the Editor. Disposing a subscription removes its callback; polling continues while the config remains alive.
+`Live` is the config's entry point for polling, subscriptions, and explicit comparison requests. The config initializes it in `OnEnable` and creates it on first access if needed earlier. Access it on the Editor thread. The generated `OnValidate` queues a comparison against the existing baseline. `Live` and the rest of the generated code exist only in the Editor. Disposing a subscription removes its callback. The config remains available for polling while it is alive.
 
-The root view contains changed top-level IDs, including the ID of a changed branch. A branch view contains only that branch's immediate child IDs. A `ChangeSet` can be retained after the callback. Typed IDs and change-set types remain nested in the config, such as `WeaponConfig.Field` and `WeaponConfig.ChangeSet`. Dispose manual subscription handles on the Editor thread when the subscriber is disabled or destroyed.
+The root view contains changed top-level IDs, including the ID of a changed branch. A branch view contains only that branch's immediate child IDs. Typed IDs and change-set types remain nested in the config, such as `WeaponConfig.Field` and `WeaponConfig.ChangeSet`. Dispose manual subscription handles on the Editor thread when the subscriber is disabled or destroyed.
 
 ## Bind consumer members
 

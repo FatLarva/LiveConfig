@@ -4,19 +4,6 @@ using UnityEngine;
 
 namespace FatLarva.LiveConfig
 {
-    internal interface IConfigTracker
-    {
-        ScriptableObject Owner
-        {
-            get;
-        }
-
-        void CollectChanges();
-        void DispatchBeforeCallbacks();
-        void DispatchCallbacks();
-        void ResetBaseline();
-    }
-
     public sealed class ConfigTracker<TChange> : IConfigTracker
     {
         private const long NoChangeTick = -1;
@@ -24,8 +11,8 @@ namespace FatLarva.LiveConfig
         private readonly ScriptableObject _owner;
         private readonly Action _captureBaseline;
         private readonly Action _diff;
-        private readonly List<Subscription> _beforeCallbacks = new List<Subscription>();
-        private readonly List<Subscription> _callbacks = new List<Subscription>();
+        private readonly List<ConfigSubscription<TChange>> _beforeCallbacks = new List<ConfigSubscription<TChange>>();
+        private readonly List<ConfigSubscription<TChange>> _callbacks = new List<ConfigSubscription<TChange>>();
 
         private TChange _change;
         private long _changeTick = NoChangeTick;
@@ -42,53 +29,14 @@ namespace FatLarva.LiveConfig
         {
             get
             {
-                ConfigUpdateLoop.RequireMainThread();
+                ConfigThread.RequireMainThread();
                 return _changeTick == ConfigUpdateLoop.CurrentTick ? _change : default;
-            }
-        }
-
-        private sealed class Subscription : IDisposable
-        {
-            private ConfigTracker<TChange> _tracker;
-            private List<Subscription> _subscriptions;
-
-            public Action<TChange> Callback
-            {
-                get;
-                private set;
-            }
-
-            public Subscription(
-                ConfigTracker<TChange> tracker,
-                List<Subscription> subscriptions,
-                Action<TChange> callback
-            )
-            {
-                _tracker = tracker;
-                _subscriptions = subscriptions;
-                Callback = callback;
-            }
-
-            public void Dispose()
-            {
-                var tracker = _tracker;
-                if (tracker == null)
-                {
-                    return;
-                }
-
-                ConfigUpdateLoop.RequireMainThread();
-                var subscriptions = _subscriptions;
-                _tracker = null;
-                _subscriptions = null;
-                Callback = null;
-                tracker.Unsubscribe(this, subscriptions);
             }
         }
 
         public ConfigTracker(ScriptableObject owner, Action captureBaseline, Action diff)
         {
-            ConfigUpdateLoop.RequireMainThread();
+            ConfigThread.RequireMainThread();
             if (owner == null)
             {
                 throw new ArgumentNullException(nameof(owner));
@@ -103,7 +51,7 @@ namespace FatLarva.LiveConfig
 
         public void ResetBaseline()
         {
-            ConfigUpdateLoop.RequireMainThread();
+            ConfigThread.RequireMainThread();
             if (_isCollecting || _isPublishing)
             {
                 // Keep the current snapshot available until both callback phases have finished.
@@ -121,7 +69,7 @@ namespace FatLarva.LiveConfig
 
         public IDisposable Subscribe(Action<TChange> callback, bool beforeCallbacks = false)
         {
-            ConfigUpdateLoop.RequireMainThread();
+            ConfigThread.RequireMainThread();
             if (callback == null)
             {
                 throw new ArgumentNullException(nameof(callback));
@@ -133,14 +81,14 @@ namespace FatLarva.LiveConfig
             }
 
             var subscriptions = beforeCallbacks ? _beforeCallbacks : _callbacks;
-            var subscription = new Subscription(this, subscriptions, callback);
+            var subscription = new ConfigSubscription<TChange>(this, subscriptions, callback);
             subscriptions.Add(subscription);
             return subscription;
         }
 
         public void Publish(TChange change)
         {
-            ConfigUpdateLoop.RequireMainThread();
+            ConfigThread.RequireMainThread();
             if (!_isCollecting || _isPublishing)
             {
                 throw new InvalidOperationException("LiveConfig can publish one ChangeSet during each diff.");
@@ -151,6 +99,21 @@ namespace FatLarva.LiveConfig
             _beforeLimit = _beforeCallbacks.Count;
             _callbackLimit = _callbacks.Count;
             _isPublishing = true;
+        }
+
+        internal void Unsubscribe(
+            ConfigSubscription<TChange> subscription,
+            List<ConfigSubscription<TChange>> subscriptions
+        )
+        {
+            if (_isPublishing)
+            {
+                // Leave indices stable through both callback phases. Disposed callbacks are already cleared.
+                _needsCompaction = true;
+                return;
+            }
+
+            subscriptions.Remove(subscription);
         }
 
         void IConfigTracker.CollectChanges()
@@ -205,7 +168,7 @@ namespace FatLarva.LiveConfig
             }
         }
 
-        private void Dispatch(List<Subscription> subscriptions, int limit)
+        private void Dispatch(List<ConfigSubscription<TChange>> subscriptions, int limit)
         {
             for (int index = 0; index < limit && _owner != null; index++)
             {
@@ -218,18 +181,6 @@ namespace FatLarva.LiveConfig
                     Debug.LogException(exception, _owner);
                 }
             }
-        }
-
-        private void Unsubscribe(Subscription subscription, List<Subscription> subscriptions)
-        {
-            if (_isPublishing)
-            {
-                // Leave indices stable through both callback phases. Disposed callbacks are already cleared.
-                _needsCompaction = true;
-                return;
-            }
-
-            subscriptions.Remove(subscription);
         }
 
         private void EndPublish()

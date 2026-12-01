@@ -1,0 +1,121 @@
+# LiveConfig architecture
+
+The [LiveConfig guide](LiveConfig.md) shows config declarations, polling, and binding examples.
+
+LiveConfig turns Editor change notifications into typed sets of field IDs. A notification identifies a config to compare. A generated comparison determines which supported serialized values changed, and a shared update loop publishes one result for all consumers in the same processing phase. This keeps the field-level result independent of Unity's notification order and lets polling and callbacks share the same work.
+
+## From a Unity edit to consumers
+
+```mermaid
+flowchart TD
+    Validate["OnValidate"] --> Queue["Pending config requests"]
+    Editor["Editor property-change events"] --> Queue
+    Direct["RequestDiff after a C# write"] --> Queue
+    Queue --> Diff["Compare requested configs"]
+    Diff --> Bind["Assign bound fields and capture method arguments"]
+    Bind --> Call["Invoke callbacks and bound methods"]
+    Call --> Poll["Update reads the published changes"]
+```
+
+The diagram shows Play Mode ordering. In Edit Mode, the Editor update runs the same comparison and dispatch phases, and `Live.Changes` remains readable for that Editor tick.
+
+`OnValidate` queues its own instance. The generator supplies the hook if the config has no own or inherited hook. For a custom hook, preserve validation and call `MarkLiveConfigDirty()` after it. C# writes use `config.Live.RequestDiff()` after the final write. The request contains the config identity. Field values are read during processing, so several writes can collapse to one comparison or to an empty result if they restore the baseline.
+
+`ConfigObjectChangeListener` reads `ChangeAssetObjectProperties` events from `ObjectChangeEvents.changesPublished`. It resolves each reported entity ID and queues it if the result is a live `ScriptableObject`. This also covers Undo and Redo when they publish a matching event. The dispatcher selects existing trackers for the queued objects, so an untracked asset causes no comparison and stays untracked. The event identifies an object and provides no serialized field path, so LiveConfig compares every supported field of each matched config. The event can arrive after the current processing phase, in which case the next phase handles it. Validation and Editor notifications can request the same identity safely.
+
+## Runtime responsibilities
+
+| Component | Responsibility |
+| --- | --- |
+| Generated `LiveConfigApi` | Owns the typed baseline and tracker for one config. Reads serialized values, computes the mask, and exposes typed polling and subscriptions. |
+| `ConfigObjectChangeListener` | Converts relevant Unity Editor property-change events into targeted requests. |
+| `ConfigUpdates` | Accepts and coalesces requests, including `OnValidate` requests made on a loading thread. Swaps the pending set into the dispatcher so later requests can form the next batch. |
+| `ConfigIdentity` | Compares and hashes config owners by managed reference identity without calling Unity APIs. |
+| `ConfigTrackerRegistry` | Keeps weak tracker registrations, removes dead registrations, and refreshes baselines on Play Mode entry. |
+| `ConfigUpdateLoop` | Handles Editor lifecycle, prepares Play sessions, and advances the tick at the appropriate Editor update or game frame. |
+| `ConfigPlayerLoop` | Installs or removes the LiveConfig marker in the current PlayerLoop while preserving other systems. |
+| `ConfigChangeDispatcher` | Selects requested trackers and runs phase boundaries across the entire batch. |
+| `IConfigTracker` | Gives the registry and dispatcher a common contract for baseline reset, comparison, and both dispatch passes. |
+| `ConfigTracker<TChange>` | Keeps the current publication, its tick, and both subscription lists for one config. Manages publication limits and deferred baseline resets. |
+| `ConfigSubscription<TChange>` | Represents one callback registration. Disposal disables the callback and lets the tracker remove its entry safely. |
+| `DisposableGroup` | Owns all subscription handles installed by a generated consumer setup. Releases them on consumer disposal or when setup fails partway. |
+| `ChangeMaskBuilder` | Accumulates changed bits during a comparison or filter construction and transfers them to a mask. |
+| `ChangeMask` | Holds immutable bit storage and supports bit tests and intersections. |
+| `ChangeSet<TField>` | Exposes the mask range for one level of the schema as typed change tests and enumeration. |
+| `SerializedFieldReader` | Builds typed reader delegates for serialized fields that generated code cannot access directly. |
+| `LiveConfigPathAttribute` | Carries the path and bit on generated readers for consumers compiled in a separate assembly. |
+| `ConfigThread` | Applies `InternalEditorUtility.CurrentThreadIsMainThread()` for tracking operations. |
+
+`InternalEditorUtility.CurrentThreadIsMainThread()` is an Editor-only `UnityEditorInternal` API verified with Unity 6000.6. Check its availability when upgrading Unity.
+
+## Baselines and lifetimes
+
+The generated `OnEnable` creates `Live`, captures loaded serialized values, and registers the tracker. An earlier main-thread read of `Live` can create it first. `OnEnable` then refreshes that baseline and clears the current flags while keeping subscriptions. For an existing `OnEnable`, call the generated `InitializeLiveConfig()` directly on the instance after your initialization. Preserve an inherited hook in the same way. `LCFG005` reports a missing direct call in the Editor compilation. The analyzer identifies the call, and the config author controls which runtime paths execute it.
+
+The config owns its `Live` instance. Weak registration lets an unused config and tracker be reclaimed. The loop prunes dead registrations, including trackers whose Unity owners were destroyed. Pending requests hold their owner references until the batch is processed or discarded. The dispatcher holds matching trackers for the duration of that batch.
+
+Call `SetupLiveConfig()` after assigning a generated consumer's config references. Setup copies current values into bound fields and installs subscriptions. Bound method arguments are prepared only for a changed batch. Call `DisposeLiveConfig()` when the consumer is disabled or disposed. Calling setup again releases the previous subscriptions, and calling disposal again is safe. Manual subscriptions also return `IDisposable` handles. Release them when the consumer ends its lifetime, since active callbacks may keep their targets alive. A polling consumer uses the config reference it already owns and needs no subscription handle.
+
+Play entry prepares tracked configs once per session. In the same managed domain, LiveConfig discards requests carried over from Edit Mode and captures fresh baselines while preserving the live trackers' subscriptions. It advances the tick so Edit Mode flags expire. Requests received after the discard can be processed in Play Mode. A new managed domain has fresh registrations, and each config initializes as it loads. Newly loaded configs in either mode capture their baseline through `OnEnable`.
+
+## Processing order and visibility
+
+Each processing phase advances one tick, even when the pending queue is empty. A tracker's `CurrentChanges` returns its publication only on the tick that produced it. This lets a stale mask expire without clearing every tracker each frame. A retained `ChangeSet` is an immutable snapshot of field IDs. It does not capture the field values themselves. Reading current flags is repeatable within the tick, subject to lifecycle reinitialization.
+
+The dispatcher takes the pending batch at the start of processing. It checks the weak registry for matching owners and skips the scan when the queue is empty. A matched tracker incurs a comparison of its supported fields. Other trackers only incur the registry membership check. The dispatcher runs these passes over the whole batch.
+
+1. Compare each requested config and publish its change mask if any bits are set.
+2. Apply generated field assignments and capture arguments for generated method bindings.
+3. Invoke manual subscription callbacks and generated bound methods.
+
+The phase boundary matters when a consumer binds to several configs or a callback reads another config's flags or bound fields. All comparisons and generated assignments for the batch have run before a callback executes. Generated method arguments were captured in the assignment phase, so an earlier callback does not change the arguments of later bound methods. Use explicit dependencies if callbacks need to coordinate with each other. The ordering contract is between phases.
+
+A request made during processing enters the next pending batch. This prevents a callback write followed by `RequestDiff()` from interrupting the batch already being dispatched. The tracker also fixes the subscription limits when publishing. Disposing an active subscription prevents a later invocation in the same publication, and new subscriptions added after publication do not join it. A baseline reset requested during collection or publication waits for the tracker to finish the affected work. The tracker logs diff and callback exceptions so dispatch can continue with other work.
+
+| Mode | Processing and snapshot visibility |
+| --- | --- |
+| Edit Mode | `EditorApplication.update` advances the tick. The comparison and dispatch run in that Editor update if requests are pending. |
+| Play Mode | A marker in the current PlayerLoop runs immediately before `Update.ScriptRunBehaviourUpdate`. Frame gating allows one LiveConfig phase per `Time.frameCount`. Requests that reach it in time are visible from that frame's `MonoBehaviour.Update`. |
+| Paused Play Mode | Editor updates leave the game tick and last snapshot in place. Pending requests wait for the game loop. |
+| Step while paused | A PlayerLoop step can advance the frame and process requests while the Editor still reports that Play Mode is paused. The resulting snapshot remains current until a later game tick. |
+
+Placement before `ScriptRunBehaviourUpdate` gives polling consumers access during `Update`. Earlier game phases such as `FixedUpdate`, and requests made after the queue is taken, have different timing. The hook is inserted into Unity's current PlayerLoop and removes its own marker on cleanup. Custom PlayerLoops must keep the `ScriptRunBehaviourUpdate` phase and preserve the installed hook if they replace the loop later.
+
+## Comparing values and representing changes
+
+`ConfigSchema` builds a compile-time schema for supported serialized fields. A custom serialized struct is an atomic field by default. `[TrackChildren]` exposes direct child IDs, and applying it again to a child branch exposes that branch's children. A changed leaf sets its own bit and the bits of its exposed ancestors. As a result, testing `WeaponConfig.Field.Aim` detects a change under `Aim`, while testing `WeaponConfig.AimField.Spread` filters to `Spread`.
+
+Generated code captures the selected values into a typed snapshot, compares them against the previous baseline, and advances the baseline. Values use `EqualityComparer<T>.Default`. Unity object fields use managed reference identity, so modifying a referenced object's contents leaves the reference field unchanged. The generator uses direct access where possible and caches typed reader delegates for otherwise inaccessible serialized fields. Comparison happens once per requested config per phase. Polling and subscription filters use the mask already produced by that comparison.
+
+The first 64 change bits fit in a `ulong`. Additional words are allocated when a bit above 63 is set. The builder transfers these words to the published mask, so subsequent comparisons cannot mutate a retained snapshot. Each typed root or branch view covers its own contiguous range of the mask. The struct enumerator walks set bits and converts the local indices to the generated enum values. Group subscriptions use a mask intersection to decide whether to invoke the callback. These IDs describe the generated schema for this build. Persist config values or paths as appropriate for the application.
+
+## Generated code and the Editor boundary
+
+`LiveConfig.Attributes.dll` supplies the three authoring attributes to both Editor and Player compilations. Their conditional declarations omit applications from Player metadata. `LiveConfig.Generator.dll` supplies the Roslyn generator and analyzers. The generator emits the config and consumer partials for `UNITY_EDITOR`. The shared package assembly `FatLarva.LiveConfig.Editor` also compiles only in the Editor.
+
+`ConfigEmitter` builds the typed config API and snapshots from the schema. `BindingEmitter` validates the target member and path, resolves the matching field type and bit, and emits the setup and disposal methods. Within one compilation it uses the config's source schema. Across assemblies it reads `LiveConfigPathAttribute` metadata on generated readers. Those readers, numeric bits, and shared tracking helpers are used by generated code across assembly boundaries. Application code uses the typed methods on `Live` and the generated consumer lifecycle methods. Build the **LiveConfig** profile in **Tools > Source Gen Builder** to update the installed DLLs after generator or attribute source edits.
+
+## Boundaries
+
+- Main-thread access is required for tracker creation, polling, subscribing, disposal, diffing, and dispatch. The `OnValidate` request path enqueues by managed reference identity without calling Unity APIs or accessing `Live`. This allows it to run on a loading thread. The public `config.Live` entry point belongs on the Editor thread.
+- Direct writes require an explicit diff request unless they also reach a supported Unity notification path. Asset changes from disk imports or custom tools are observed when Unity sends a supported notification for an already tracked instance or that code requests a diff. A reload captures a new baseline. For a custom tool that must publish a change, use `Live.RequestDiff()` after modifying the existing config on the Editor thread.
+- The schema diagnoses unsupported serialized collections, `[SerializeReference]` graphs, and mutable reference types. A reference to another Unity asset is a tracked value. Give the referenced asset its own LiveConfig tracker if consumers need to observe its fields.
+
+## Editor verification scenarios
+
+Open `Assets/LiveConfigDemo/LiveConfigDemo.unity` and select `Assets/LiveConfigDemo/WeaponConfig.asset` in the Inspector.
+
+| Scenario | Expected result |
+| --- | --- |
+| Change `Aim.Spread` in Edit Mode, then Undo and Redo. | The demo logs the final `Spread` value and the `Aim` binding on the processing tick for each distinct observed state. The `Aim` binding sees the updated cached spread. |
+| Change `Aim.Recoil`. | The `Aim` method runs. The `Aim.Spread` method runs only when its own field changes. |
+| Change `HipFire.Spread` in Play Mode. | The next eligible `Update` logs both the `HipFire` branch and the `HipFire.Spread` field. The flags expire on the next game frame with no change. |
+| Pause Play Mode, edit `HipFire.Spread`, and step once. | The step publishes eligible pending changes. Further Editor updates while paused preserve that step's snapshot. |
+| Make several writes to a config and request a diff after each, within one processing interval. | The batch compares the final values once. Restoring the baseline before processing yields no change. |
+| Edit two configs in one batch, with a bound field on each, then log both fields from a method binding. | The method runs with both generated field assignments already applied. |
+| Make another C# write and `RequestDiff()` inside a callback. | Its comparison occurs in a later processing phase. |
+| Add or dispose a subscription from a callback. | The newly added subscription starts with a later publication. A disposed callback is skipped if its turn comes later in the current publication. |
+| Enter Play Mode with domain reload disabled, and repeat after returning to Edit Mode. | The Play session starts with a fresh baseline and no stale Edit Mode change flags. Existing in-domain bindings follow their consumer lifecycle. |
+| Change an unrelated asset, then Undo or Redo its edit. | The object-change listener targets the reported asset only. The dispatcher performs no tracked config comparisons for that asset. |
+| In a config fixture with more than 64 generated bits, change a field above bit 63 and retain the resulting `ChangeSet`. | The typed ID can be tested and enumerated. A later change leaves the retained snapshot's bits intact. |
+| Give a config a custom `OnEnable` and remove its `InitializeLiveConfig()` call. | The Editor compilation reports `LCFG005`. Restore the direct call after initialization and confirm the diagnostic clears. |
