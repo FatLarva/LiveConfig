@@ -43,6 +43,7 @@ The diagram shows Play Mode ordering. In Edit Mode, the Editor update runs the s
 | `ChangeMask` | Holds immutable bit storage and supports bit tests and intersections. |
 | `ChangeSet<TField>` | Exposes the mask range for one level of the schema as typed change tests and enumeration. |
 | `SerializedFieldReader` | Builds typed reader delegates for serialized fields that generated code cannot access directly. |
+| `ManagedReferenceSnapshot` | Captures the serialized graph beneath a field and compares reference identity, concrete types, structure, and serialized leaf values. |
 | `LiveConfigPathAttribute` | Carries the path and bit on generated readers for consumers compiled in a separate assembly. |
 | `ConfigThread` | Applies `InternalEditorUtility.CurrentThreadIsMainThread()` for tracking operations. |
 
@@ -68,7 +69,7 @@ The dispatcher takes the pending batch at the start of processing. It checks the
 2. Apply generated field assignments and capture arguments for generated method bindings.
 3. Invoke manual subscription callbacks and generated bound methods.
 
-The phase boundary matters when a consumer binds to several configs or a callback reads another config's flags or bound fields. All comparisons and generated assignments for the batch have run before a callback executes. Generated method arguments were captured in the assignment phase, so an earlier callback does not change the arguments of later bound methods. Use explicit dependencies if callbacks need to coordinate with each other. The ordering contract is between phases.
+The phase boundary matters when a consumer binds to several configs or a callback reads another config's flags or bound fields. All comparisons and generated assignments for the batch have run before a callback executes. Generated methods receive the argument captured during the assignment phase. A captured reference still points to a live object, and an earlier callback can mutate that object's contents. Use explicit dependencies if callbacks need to coordinate with each other. The ordering contract is between phases.
 
 A request made during processing enters the next pending batch. This prevents a callback write followed by `RequestDiff()` from interrupting the batch already being dispatched. The tracker also fixes the subscription limits when publishing. Disposing an active subscription prevents a later invocation in the same publication, and new subscriptions added after publication do not join it. A baseline reset requested during collection or publication waits for the tracker to finish the affected work. The tracker logs diff and callback exceptions so dispatch can continue with other work.
 
@@ -85,7 +86,19 @@ Placement before `ScriptRunBehaviourUpdate` gives polling consumers access durin
 
 `ConfigSchema` builds a compile-time schema for supported serialized fields. A custom serialized struct is an atomic field by default. `[TrackChildren]` exposes direct child IDs, and applying it again to a child branch exposes that branch's children. A changed leaf sets its own bit and the bits of its exposed ancestors. As a result, testing `WeaponConfig.Field.Aim` detects a change under `Aim`, while testing `WeaponConfig.AimField.Spread` filters to `Spread`.
 
-Generated code captures the selected values into a typed snapshot, compares them against the previous baseline, and advances the baseline. Values use `EqualityComparer<T>.Default`. Unity object fields use managed reference identity, so modifying a referenced object's contents leaves the reference field unchanged. The generator uses direct access where possible and caches typed reader delegates for otherwise inaccessible serialized fields. Comparison happens once per requested config per phase. Polling and subscription filters use the mask already produced by that comparison.
+Generated code captures the selected values into a typed snapshot, compares them against the previous baseline, and advances the baseline. Ordinary values use `EqualityComparer<T>.Default`. Unity object fields use managed reference identity, so modifying a referenced object's contents leaves the reference field unchanged. The generator uses direct access where possible and caches typed reader delegates for otherwise inaccessible serialized fields. Comparison happens once per requested config per phase. Polling and subscription filters use the mask already produced by that comparison.
+
+### Managed-reference fields
+
+`[SerializeReference]` is atomic at the field boundary. A class or interface field, or a one-dimensional array or `List<T>` of managed references, gets one ID where its containing path is exposed. A managed reference inside a serialized struct also contributes to the enclosing struct's change flag. `[TrackChildren]` on that struct can expose the reference field's own ID. The declared type can allow several concrete serialized layouts, so the generator keeps those runtime layouts outside the typed path schema. `[TrackChildren]` on the managed-reference field reports `LCFG003`.
+
+A config that tracks managed references opens one fresh `SerializedObject` during each baseline or comparison capture and disposes it afterward. `ManagedReferenceSnapshot` uses `SerializedProperty` to read each relevant subtree on the Editor thread. It compares the copied serialized structure and leaf values exactly. For managed-reference edges it also keeps Unity's ID, the concrete type, and the instance identity. This detects an in-place edit, a replacement with equal serialized data, a type change, and transitions to or from `null`. The property content hash alone can miss edits below managed-reference edges.
+
+The walk records every reference edge and keeps a visited set of managed IDs for each captured field. It visits an instance's properties once within that field, so cycles terminate. If two tracked fields share a node, each field captures and compares its own reachable graph. Editing that node marks both fields. Unity object references inside the graph contribute their object identity. The walk ends at those references.
+
+Capture work grows with the number of visited serialized properties across the tracked graphs. The native reader, snapshots, visited sets, and boxed leaf values are allocated during baseline or queued comparison capture. A config with only ordinary typed fields keeps the direct comparison path and avoids creating a `SerializedObject`. Polling reads the published mask and never walks a graph.
+
+### Change masks
 
 The first 64 change bits fit in a `ulong`. Additional words are allocated when a bit above 63 is set. The builder transfers these words to the published mask, so subsequent comparisons cannot mutate a retained snapshot. Each typed root or branch view covers its own contiguous range of the mask. The struct enumerator walks set bits and converts the local indices to the generated enum values. Group subscriptions use a mask intersection to decide whether to invoke the callback. These IDs describe the generated schema for this build. Persist config values or paths as appropriate for the application.
 
@@ -95,11 +108,25 @@ The first 64 change bits fit in a `ulong`. Additional words are allocated when a
 
 `ConfigEmitter` builds the typed config API and snapshots from the schema. `BindingEmitter` validates the target member and path, resolves the matching field type and bit, and emits the setup and disposal methods. Within one compilation it uses the config's source schema. Across assemblies it reads `LiveConfigPathAttribute` metadata on generated readers. Those readers, numeric bits, and shared tracking helpers are used by generated code across assembly boundaries. Application code uses the typed methods on `Live` and the generated consumer lifecycle methods. Build the **LiveConfig** profile in **Tools > Source Gen Builder** to update the installed DLLs after generator or attribute source edits.
 
+## Package layout
+
+| Folder | Responsibilities |
+| --- | --- |
+| `Editor/Changes` | Change masks, mask builders, and typed change-set views. |
+| `Editor/Tracking` | Per-config trackers, the weak tracker registry, and subscription lifetime. |
+| `Editor/Updates` | Editor notifications, request scheduling, dispatch, and PlayerLoop integration. |
+| `Editor/Serialization` | Serialized field access, binding path metadata, and managed-reference snapshots. |
+| `Generator~/Generator/Schema` | Supported-field rules, config paths, and read access analysis. |
+| `Generator~/Generator/Emission` | Generated config and consumer partial classes. |
+| `Generator~/Generator/Analysis` | Lifecycle analyzers. |
+
+The folders organize source files within the existing namespaces and assemblies.
+
 ## Boundaries
 
 - Main-thread access is required for tracker creation, polling, subscribing, disposal, diffing, and dispatch. The `OnValidate` request path enqueues by managed reference identity without calling Unity APIs or accessing `Live`. This allows it to run on a loading thread. The public `config.Live` entry point belongs on the Editor thread.
 - Direct writes require an explicit diff request unless they also reach a supported Unity notification path. Asset changes from disk imports or custom tools are observed when Unity sends a supported notification for an already tracked instance or that code requests a diff. A reload captures a new baseline. For a custom tool that must publish a change, use `Live.RequestDiff()` after modifying the existing config on the Editor thread.
-- The schema diagnoses unsupported serialized collections, `[SerializeReference]` graphs, and mutable reference types. A reference to another Unity asset is a tracked value. Give the referenced asset its own LiveConfig tracker if consumers need to observe its fields.
+- Ordinary serialized collections and inline mutable classes outside managed-reference snapshots are unsupported. A reference to another Unity asset is tracked by identity. Give the referenced asset its own LiveConfig tracker if consumers need to observe its fields.
 
 ## Editor verification scenarios
 
@@ -119,3 +146,13 @@ Open `Assets/LiveConfigDemo/LiveConfigDemo.unity` and select `Assets/LiveConfigD
 | Change an unrelated asset, then Undo or Redo its edit. | The object-change listener targets the reported asset only. The dispatcher performs no tracked config comparisons for that asset. |
 | In a config fixture with more than 64 generated bits, change a field above bit 63 and retain the resulting `ChangeSet`. | The typed ID can be tested and enumerated. A later change leaves the retained snapshot's bits intact. |
 | Give a config a custom `OnEnable` and remove its `InitializeLiveConfig()` call. | The Editor compilation reports `LCFG005`. Restore the direct call after initialization and confirm the diagnostic clears. |
+
+To verify managed references, use a config with a polymorphic `[SerializeReference]` field, a managed-reference list, and two fields that share a node.
+
+| Scenario | Expected result |
+| --- | --- |
+| Edit a serialized member in place, then Undo and Redo the edit. | The owning field's ID appears once for each distinct processed state. |
+| Replace a reference with an equal-valued instance, switch concrete type, or assign `null`. | Each replacement reports the owning field's ID. |
+| Insert, remove, or reorder managed-reference list elements. | The list's field ID covers the change. |
+| Edit a shared node or link a node to itself. | Every tracked field whose reachable graph changed is reported. The snapshot walk terminates on cycles. |
+| Edit the contents of a Unity asset referenced by the managed graph. | The graph's reference flag changes only when its reference value changes. |

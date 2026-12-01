@@ -8,11 +8,12 @@ Use `[LiveConfig]`, `[TrackChildren]`, and `[TrackChange]` in shared code. The c
 
 - Put `[LiveConfig]` on a top-level, non-generic partial `ScriptableObject` class.
 - A serialized `[Serializable]` struct is tracked as one field by default. Put `[TrackChildren]` on a struct field to expose typed IDs for its children. Use the attribute on each branch that should expose its own children.
+- A `[SerializeReference]` field is tracked as one field. This covers a single managed reference and one-dimensional arrays or `List<T>` of managed references. A change inside the serialized graph reports the field's ID.
 - Bindings use case-sensitive paths such as `Aim.Spread`. Each segment is the serialized field name with leading underscores removed and its first character capitalized. For a serialized auto-property, use the property name.
 - If the class supplies or inherits `OnValidate`, provide an explicit hook that preserves the existing validation and calls the generated `MarkLiveConfigDirty()`. Use `config.Live.RequestDiff()` after modifying a config directly in C#.
 - The generator adds `OnEnable` to capture the loaded values and start tracking automatically. If the config declares its own `OnEnable`, call `InitializeLiveConfig()` directly inside that method, after initializing its values. Missing this call is analyzer error `LCFG005`. An inherited `OnEnable` also requires an explicit hook that preserves the base initialization and calls the initializer.
 - Entering Play Mode refreshes the baseline for already tracked configs, including when domain reload is disabled. Loading a config later initializes it through `OnEnable`. Initialization clears old change flags and preserves existing subscriptions; consumers do not need to access `Live` in advance.
-- Validation and targeted Editor property-change events schedule a comparison, including when Undo or Redo publishes a property change for the config. Multiple requests for an instance in one processing phase compare its final values to the baseline. Unity object fields compare references. Unsupported serialized collections, reference graphs, and mutable reference types produce diagnostics and are skipped.
+- Validation and targeted Editor property-change events schedule a comparison, including when Undo or Redo publishes a property change for the config. Multiple requests for an instance in one processing phase compare its final values to the baseline. Unity object fields compare references. Ordinary serialized collections and inline mutable classes outside a managed-reference graph remain unsupported.
 
 If the config already has an `OnEnable`, keep its normal initialization and add the Editor hook:
 
@@ -25,6 +26,48 @@ private void OnEnable()
 #endif
 }
 ```
+
+### Track a managed reference
+
+Declare the field with `[SerializeReference]`, and use a concrete `[Serializable]` class that Unity can serialize as its value.
+
+```csharp
+using System;
+using FatLarva.LiveConfig;
+using UnityEngine;
+
+public interface IFirePattern
+{
+}
+
+[Serializable]
+public sealed class BurstPattern : IFirePattern
+{
+    public int Shots = 3;
+}
+
+[LiveConfig]
+public sealed partial class FireConfig : ScriptableObject
+{
+    [SerializeReference] private IFirePattern _pattern = new BurstPattern();
+
+    public IFirePattern Pattern => _pattern;
+}
+```
+
+Editing `Shots`, replacing the instance or its concrete type, or assigning `null` reports `FireConfig.Field.Pattern`. Poll and subscribe through the same API as for other fields.
+
+```csharp
+#if UNITY_EDITOR
+bool patternChanged = config.Live.HasChanged(FireConfig.Field.Pattern);
+using var subscription = config.Live.Subscribe(FireConfig.Field.Pattern, _ =>
+{
+    Debug.Log("Fire pattern changed.");
+});
+#endif
+```
+
+Use `"Pattern"` for a `[TrackChange]` binding. `"Pattern.Shots"` is outside the generated schema, and `[TrackChildren]` on the reference produces `LCFG003`. For a direct C# mutation inside the graph, call `config.Live.RequestDiff()` on the owning config after the write.
 
 ## Poll changes in Update
 

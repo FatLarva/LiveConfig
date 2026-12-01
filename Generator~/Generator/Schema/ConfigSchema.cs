@@ -261,6 +261,47 @@ namespace FatLarva.LiveConfig.Generator
             return UnityValueTypes.Contains(type.ToDisplayString()) || IsUnityObject(type);
         }
 
+        private static bool IsManagedReferenceField(ITypeSymbol type)
+        {
+            if (type is IArrayTypeSymbol array)
+            {
+                if (array.Rank != 1)
+                {
+                    return false;
+                }
+
+                type = array.ElementType;
+            }
+            else if (type is INamedTypeSymbol list && list.OriginalDefinition.ToDisplayString() ==
+                     "System.Collections.Generic.List<T>")
+            {
+                type = list.TypeArguments[0];
+            }
+
+            if ((type.TypeKind != TypeKind.Class && type.TypeKind != TypeKind.Interface)
+                || type.SpecialType == SpecialType.System_String || IsUnityObject(type))
+            {
+                return false;
+            }
+
+            for (var current = type as INamedTypeSymbol; current != null; current = current.BaseType)
+            {
+                switch (current.OriginalDefinition.ToDisplayString())
+                {
+                    case "System.Collections.Generic.List<T>":
+                    case "System.Collections.Generic.Dictionary<TKey, TValue>":
+                    case "System.Collections.Generic.SortedDictionary<TKey, TValue>":
+                    case "System.Collections.Generic.SortedList<TKey, TValue>":
+                    case "System.Collections.Generic.HashSet<T>":
+                    case "System.Collections.Generic.Queue<T>":
+                    case "System.Collections.Generic.Stack<T>":
+                        return false;
+                }
+            }
+
+            return true;
+        }
+
         private static List<ConfigNode> ReadFields(
             IEnumerable<IFieldSymbol> fields,
             string prefix,
@@ -287,14 +328,17 @@ namespace FatLarva.LiveConfig.Generator
                 }
 
                 var isStruct = IsUserStruct(field.Type);
-                if (HasAttribute(field, "UnityEngine.SerializeReference"))
+                var isManagedReference = HasAttribute(field, "UnityEngine.SerializeReference");
+                if (isManagedReference && (tracksChildren || !IsManagedReferenceField(field.Type)))
                 {
                     report(Diagnostic.Create(tracksChildren ? InvalidBranch : UnsupportedField, location, path,
-                        "[SerializeReference] graphs are unsupported."));
+                        tracksChildren
+                            ? "[SerializeReference] is tracked as one field and cannot use [TrackChildren]."
+                            : "[SerializeReference] requires a managed class or interface, or a one-dimensional array or List of them."));
                     continue;
                 }
 
-                if (!isStruct && !IsValueLeaf(field.Type))
+                if (!isManagedReference && !isStruct && !IsValueLeaf(field.Type))
                 {
                     report(Diagnostic.Create(tracksChildren ? InvalidBranch : UnsupportedField, location, path,
                         $"'{field.Type.ToDisplayString()}' is unsupported. Use serialized values or Unity object references."));
@@ -315,7 +359,7 @@ namespace FatLarva.LiveConfig.Generator
                     continue;
                 }
 
-                var children = isStruct
+                var children = !isManagedReference && isStruct
                     ? ReadFields(field.Type.GetMembers().OfType<IFieldSymbol>(), path + ".", report)
                     : null;
                 if (children != null && children.Count == 0)
@@ -325,7 +369,7 @@ namespace FatLarva.LiveConfig.Generator
                     continue;
                 }
 
-                nodes.Add(new ConfigNode(field, name, path, children, tracksChildren));
+                nodes.Add(new ConfigNode(field, name, path, children, tracksChildren, isManagedReference));
             }
 
             return nodes;
@@ -373,6 +417,11 @@ namespace FatLarva.LiveConfig.Generator
             get;
         }
 
+        internal bool IsManagedReference
+        {
+            get;
+        }
+
         internal int Bit
         {
             get;
@@ -390,7 +439,8 @@ namespace FatLarva.LiveConfig.Generator
             string name,
             string logicalPath,
             List<ConfigNode> children,
-            bool tracksChildren
+            bool tracksChildren,
+            bool isManagedReference
         )
         {
             Symbol = symbol;
@@ -398,6 +448,7 @@ namespace FatLarva.LiveConfig.Generator
             LogicalPath = logicalPath;
             Children = children;
             TracksChildren = tracksChildren;
+            IsManagedReference = isManagedReference;
         }
     }
 }

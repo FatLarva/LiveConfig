@@ -40,11 +40,21 @@ namespace FatLarva.LiveConfig.Generator
                 get;
             }
 
-            internal SnapshotLeaf(ITypeSymbol type, string name, int[] bits)
+            internal bool IsManagedReference
+            {
+                get;
+            }
+
+            internal string SnapshotType => IsManagedReference
+                ? Library + "ManagedReferenceSnapshot"
+                : EmitterHelpers.TypeName(Type);
+
+            internal SnapshotLeaf(ITypeSymbol type, string name, int[] bits, bool isManagedReference)
             {
                 Type = type;
                 Name = name;
                 Bits = bits;
+                IsManagedReference = isManagedReference;
             }
         }
 
@@ -439,6 +449,11 @@ namespace FatLarva.LiveConfig.Generator
 
         private static string ReaderAccessibility(ITypeSymbol type)
         {
+            if (type is IArrayTypeSymbol array)
+            {
+                return ReaderAccessibility(array.ElementType);
+            }
+
             var accessibility = "public";
             for (var current = type; current != null; current = current.ContainingType)
             {
@@ -452,6 +467,23 @@ namespace FatLarva.LiveConfig.Generator
                     case Accessibility.Internal:
                         accessibility = "internal";
                         break;
+                }
+
+                if (current is INamedTypeSymbol named)
+                {
+                    foreach (var argument in named.TypeArguments)
+                    {
+                        var argumentAccessibility = ReaderAccessibility(argument);
+                        if (argumentAccessibility == "private")
+                        {
+                            return "private";
+                        }
+
+                        if (argumentAccessibility == "internal")
+                        {
+                            accessibility = "internal";
+                        }
+                    }
                 }
             }
 
@@ -540,10 +572,17 @@ namespace FatLarva.LiveConfig.Generator
             Line("private LiveConfigSnapshot CaptureLiveConfig()");
             Line("{");
             Line("    var snapshot = new LiveConfigSnapshot();");
+            if (ContainsManagedReferences(_schema.Roots))
+            {
+                // A fresh serialized view sees direct writes as well as Inspector changes.
+                // Its native resources live only for this capture, not for the config's lifetime.
+                Line("    using var serialized = new global::UnityEditor.SerializedObject(_owner);");
+            }
+
             var bits = new List<int>();
             foreach (var root in _schema.Roots)
             {
-                WriteCapture(root, "_owner", bits);
+                WriteCapture(root, "_owner", root.Symbol.MetadataName, bits);
             }
 
             Line("    return snapshot;");
@@ -564,7 +603,7 @@ namespace FatLarva.LiveConfig.Generator
                 var prior = "_liveConfigBaseline." + leaf.Name;
                 var comparison = ConfigSchema.IsUnityObject(leaf.Type)
                     ? $"global::System.Object.ReferenceEquals({next}, {prior})"
-                    : $"global::System.Collections.Generic.EqualityComparer<{EmitterHelpers.TypeName(leaf.Type)}>.Default.Equals({next}, {prior})";
+                    : $"global::System.Collections.Generic.EqualityComparer<{leaf.SnapshotType}>.Default.Equals({next}, {prior})";
                 Line($"    if (!{comparison})");
                 Line("    {");
                 foreach (var bit in leaf.Bits)
@@ -587,13 +626,19 @@ namespace FatLarva.LiveConfig.Generator
             Line("{");
             foreach (var leaf in _leaves)
             {
-                Line($"    public {EmitterHelpers.TypeName(leaf.Type)} {leaf.Name};");
+                Line($"    public {leaf.SnapshotType} {leaf.Name};");
             }
 
             Line("}");
         }
 
-        private void WriteCapture(ConfigNode node, string instance, List<int> bits)
+        private static bool ContainsManagedReferences(IEnumerable<ConfigNode> nodes)
+        {
+            return nodes.Any(node => node.IsManagedReference ||
+                                     (node.Children != null && ContainsManagedReferences(node.Children)));
+        }
+
+        private void WriteCapture(ConfigNode node, string instance, string serializedPath, List<int> bits)
         {
             if (node.Bit >= 0)
             {
@@ -603,8 +648,15 @@ namespace FatLarva.LiveConfig.Generator
             var read = ReadField(instance, node.Symbol);
             if (node.Children == null)
             {
-                var leaf = new SnapshotLeaf(node.Symbol.Type, "Value" + _leaves.Count, bits.ToArray());
+                var leaf = new SnapshotLeaf(node.Symbol.Type, "Value" + _leaves.Count, bits.ToArray(),
+                    node.IsManagedReference);
                 _leaves.Add(leaf);
+                if (node.IsManagedReference)
+                {
+                    read =
+                        $"{Library}ManagedReferenceSnapshot.Capture(serialized, {EmitterHelpers.Literal(serializedPath)})";
+                }
+
                 Line($"    snapshot.{leaf.Name} = {read};");
             }
             else
@@ -613,7 +665,7 @@ namespace FatLarva.LiveConfig.Generator
                 Line($"    var {value} = {read};");
                 foreach (var child in node.Children)
                 {
-                    WriteCapture(child, value, bits);
+                    WriteCapture(child, value, serializedPath + "." + child.Symbol.MetadataName, bits);
                 }
             }
 
