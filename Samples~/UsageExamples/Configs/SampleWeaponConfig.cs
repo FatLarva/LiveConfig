@@ -15,10 +15,6 @@ namespace FatLarva.LiveConfig.Samples
         // Without TrackChildren, any serialized member change reports only Reload.
         [SerializeField] private ReloadSettings _reload = new ReloadSettings(1.8f, 30);
 
-        public int Damage => _damage;
-        public AimSettings Aim => _aim;
-        public ReloadSettings Reload => _reload;
-
         // A serialized auto-property uses its property name in generated IDs and binding paths.
         [field: SerializeField, Min(0), Tooltip("Projectile speed in metres per second.")]
         public float ProjectileSpeed
@@ -26,5 +22,17 @@ namespace FatLarva.LiveConfig.Samples
             get;
             private set;
         } = 40;
+
+        public int Damage => _damage;
+        public AimSettings Aim => _aim;
+        public ReloadSettings Reload => _reload;
+
+#if UNITY_EDITOR
+        public void SetAuthoringValues(int damage, float spread)
+        {
+            _damage = Mathf.Max(0, damage);
+            _aim = new AimSettings(Mathf.Max(0, spread), _aim.Recoil);
+        }
+#endif
     }
 }

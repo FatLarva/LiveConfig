@@ -22,7 +22,7 @@
     },
     {
       "displayName": "Usage Examples",
-      "description": "Inspector-authored configs, polling, subscriptions, automatic bindings, managed references, and lifecycle hooks, with a runnable demo scene.",
+      "description": "An interactive target preview and config authoring tool, plus focused polling, subscription, binding, and managed reference examples.",
       "path": "Samples~/UsageExamples"
     }
   ]

@@ -1,16 +1,20 @@
 # LiveConfig usage examples
 
-These examples use the intended config workflow: tune assets in the Inspector, expose read-only getters, and let consumers refresh only the data affected by a change. The code has no dependency on another getter generator.
+Target Lab shows weapon and appearance settings updating a live preview. The samples use typed read-only config values and LiveConfig change tracking to update the affected consumers.
 
-## Run the examples
+## Open Target Lab
 
 1. Build the **LiveConfig** profile from the **Source Generator Setup** sample. Wait for Unity to compile before importing this sample.
 2. Import **Usage Examples** from LiveConfig's **Samples** section in Package Manager.
-3. Open the included scene at `Assets/Samples/LiveConfig/<version>/Usage Examples/Scenes/LiveConfigExamples.unity` and the Console. The scene uses the included wired prefab; its config references are already assigned.
-4. Select the config assets in the imported sample's `Data` folder and edit their settings in the Inspector.
-5. Enter Play Mode to try `PollingExample` and managed-reference collection polling. The subscription and binding examples also react in Edit Mode through their `ExecuteAlways` lifecycle.
+3. Open **Window > LiveConfig > Target Lab**. The window selects the included Weapon and Presentation assets automatically.
+4. Change damage to fill the meter, spread to resize the outer reticle, or tint and scale to change the target. **Last notification** shows which config field triggered the preview update.
+5. Edit the same assets in the Inspector or use Undo and Redo. The preview subscribes to the assets and reacts in Edit Mode and Play Mode.
 
-Examples log relevant changes; the managed-reference example also logs its initial state when enabled. No example writes gameplay changes back into a config.
+The controls are a small authoring tool. They record Undo, write the config values directly, mark the asset dirty, and call `Live.RequestDiff()`. Only the subscriber updates the preview. Save the project to persist asset changes.
+
+## Inspect the API examples
+
+Open `Assets/Samples/LiveConfig/<version>/Usage Examples/Scenes/LiveConfigExamples.unity` and enable the **LiveConfigExamples** object to see the focused API callbacks in the Console. Enter Play Mode to try polling. Subscription and binding examples also react in Edit Mode.
 
 To restore pristine examples, first save any local changes you want to keep outside the imported sample folder, then reimport **Usage Examples** through Package Manager. A normal import is ready to run without additional asset setup.
 
@@ -18,6 +22,7 @@ To restore pristine examples, first save any local changes you want to keep outs
 
 | Example | What it demonstrates |
 | --- | --- |
+| `LiveConfigTargetLab` | A visual authoring tool that writes config settings, requests a diff, and observes the resulting changes through subscriptions. |
 | `SampleWeaponConfig` | Private serialized fields, public getters, a serialized auto-property, nested tracked structs, and an atomic struct. |
 | `SamplePresentationConfig` | A second independent config used by the same consumer. |
 | `PollingExample` | Whole-config flags, field and branch checks, changed-ID enumeration, and non-consuming reads in `Update`. |
@@ -28,7 +33,7 @@ To restore pristine examples, first save any local changes you want to keep outs
 | `SampleManagedReferenceConfig` / `ManagedReferenceExample` | Polymorphic managed references, lists, and arrays reported as atomic fields. |
 | `ManagedReferenceConfigEditor` | An Inspector authoring tool that changes managed-reference types and applies changes through `SerializedObject`. |
 
-Each example component has explicit config references, already assigned in the included prefab. If wiring a component manually, assign its references before enabling it.
+Each scene component has explicit config references assigned in the included prefab. If wiring a component manually, assign its references before enabling it.
 
 ## Suggested edits
 
@@ -73,7 +78,7 @@ The examples initialize values in ordinary code before calling Editor-only setup
 
 `ManagedReferenceConfigEditor` works through `SerializedObject` and `SerializedProperty`, then applies its edits through Unity. That preserves the normal authoring notification and Undo path. The tool does not call `RequestDiff()` for those applied property edits.
 
-A separate visual editor that directly modifies a config's managed data can call `config.Live.RequestDiff()` once after its edit. This is an authoring-tool integration point. The gameplay examples keep their config access read-only.
+Target Lab directly modifies each config's managed data and calls `config.Live.RequestDiff()` once per edit. Its preview and the gameplay examples consume read-only values.
 
 ## API and diagnostics reference
 

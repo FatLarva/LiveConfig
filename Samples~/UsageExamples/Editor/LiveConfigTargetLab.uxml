@@ -1,0 +1,48 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements" xmlns:uie="UnityEditor.UIElements" editor-extension-mode="True">
+    <ui:ScrollView class="lab">
+        <ui:Label class="lab-title" text="Target Lab" />
+        <ui:VisualElement class="lab-columns">
+            <ui:VisualElement class="lab-card lab-controls">
+                <ui:Label class="lab-heading" text="Weapon tuning" />
+                <uie:ObjectField name="weapon-asset" label="Asset" allow-scene-objects="false" />
+                <ui:SliderInt name="damage" label="Damage" low-value="0" high-value="100" show-input-field="true" />
+                <ui:Slider name="spread" label="Spread (°)" low-value="0" high-value="30" show-input-field="true" />
+                <ui:Label class="lab-heading lab-section" text="Target appearance" />
+                <uie:ObjectField name="presentation-asset" label="Asset" allow-scene-objects="false" />
+                <uie:ColorField name="tint" label="Tint" />
+                <ui:Slider name="scale" label="Scale" low-value="0.5" high-value="2" show-input-field="true" />
+            </ui:VisualElement>
+            <ui:VisualElement class="lab-card lab-preview">
+                <ui:Label class="lab-heading" text="Live preview" />
+                <ui:VisualElement class="lab-scope">
+                    <ui:VisualElement class="lab-crosshair lab-crosshair-horizontal" />
+                    <ui:VisualElement class="lab-crosshair lab-crosshair-vertical" />
+                    <ui:VisualElement class="lab-ring lab-guide-ring" />
+                    <ui:VisualElement name="spread-ring" class="lab-ring lab-spread-ring" />
+                    <ui:VisualElement name="target" class="lab-target" />
+                </ui:VisualElement>
+                <ui:VisualElement class="lab-stats">
+                    <ui:VisualElement class="lab-stat lab-stat-damage">
+                        <ui:Label class="lab-caption" text="Damage" />
+                        <ui:Label name="damage-readout" class="lab-value" />
+                        <ui:VisualElement class="lab-meter">
+                            <ui:VisualElement name="damage-fill" class="lab-meter-fill" />
+                        </ui:VisualElement>
+                    </ui:VisualElement>
+                    <ui:VisualElement class="lab-stat">
+                        <ui:Label class="lab-caption" text="Spread" />
+                        <ui:Label name="spread-readout" class="lab-value" />
+                    </ui:VisualElement>
+                    <ui:VisualElement class="lab-stat">
+                        <ui:Label class="lab-caption" text="Scale" />
+                        <ui:Label name="scale-readout" class="lab-value" />
+                    </ui:VisualElement>
+                </ui:VisualElement>
+                <ui:VisualElement class="lab-notification">
+                    <ui:Label class="lab-caption" text="Last notification" />
+                    <ui:Label name="last-changed" class="lab-notification-value" text="—" />
+                </ui:VisualElement>
+            </ui:VisualElement>
+        </ui:VisualElement>
+    </ui:ScrollView>
+</ui:UXML>

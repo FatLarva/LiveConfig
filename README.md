@@ -41,7 +41,7 @@ The package contains generator source. Build the supplied profile before importi
 3. Select **LiveConfig** in Package Manager and import the **Source Generator Setup** sample.
 4. Create a Source Gen Builder **Settings** asset through **Assets > Create > Source Gen Builder > Settings**, or use the project's existing settings. Add the imported **LiveConfig** profile to its profiles list.
 5. Open **Tools > Source Gen Builder**, assign those settings, and run **Build All**. Wait for Unity to finish compiling. Reuse an existing LiveConfig profile if the project already has one.
-6. Import the **Usage Examples** sample. Open `Assets/Samples/LiveConfig/<version>/Usage Examples/Scenes/LiveConfigExamples.unity` and follow the sample's [README](Samples~/UsageExamples/README.md). The sample includes configured assets and a wired prefab, ready to run.
+6. Import **Usage Examples** and open **Window > LiveConfig > Target Lab**. Tune the example assets and watch the target preview react. For the scene with focused API examples, see the [sample guide](Samples~/UsageExamples/README.md).
 
 The profile resolves generator source from `Packages/com.fatlarva.liveconfig/Generator~`. It installs the authoring attributes and Roslyn generator into `Assets/GeneratorsAndAnalyzers`. Source Gen Builder configures their Unity import settings.
 

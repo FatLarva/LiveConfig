@@ -14,5 +14,13 @@ namespace FatLarva.LiveConfig.Samples
 
         public Color Tint => _tint;
         public float Scale => _scale;
+
+#if UNITY_EDITOR
+        public void SetAuthoringValues(Color tint, float scale)
+        {
+            _tint = tint;
+            _scale = Mathf.Max(0.01f, scale);
+        }
+#endif
     }
 }
