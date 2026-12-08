@@ -1,6 +1,16 @@
 # LiveConfig usage examples
 
-Target Lab shows weapon and appearance settings updating a live preview. The samples use typed read-only config values and LiveConfig change tracking to update the affected consumers.
+The Usage Examples scene turns the same sample configs into an interactive gallery. Target Lab is the companion Editor window for editing Weapon and Presentation with a live preview.
+
+## Play the gallery
+
+1. Build the **LiveConfig** profile from the **Source Generator Setup** sample and wait for Unity to compile.
+2. Import **Usage Examples** from LiveConfig's **Samples** section in Package Manager.
+3. Open `Scenes/LiveConfigExamples.unity` inside the imported sample and enter Play Mode.
+4. Click inside **Target range** to fire. **Reload** refills the magazine after its configured delay. **Reset** restores the target and clears the hit history.
+5. Switch tabs to see magazine capacity through polling, the latest subscription batch, a plain C# consumer's cached values, a moving lifecycle marker, and Burst or Pulse managed effects.
+
+Edit Weapon and Presentation in the Inspector or in Target Lab while the scene runs. Damage changes target integrity, spread and recoil move the reticle and impact points, projectile speed changes travel time, and presentation changes the target's tint and size. Edit Lifecycle and ManagedReference in the Inspector for their tabs. The gallery reads the sample assets while you play.
 
 ## Open Target Lab
 
@@ -14,7 +24,7 @@ The controls are a small authoring tool. They record Undo, write the config valu
 
 ## Inspect the API examples
 
-Open `Assets/Samples/LiveConfig/<version>/Usage Examples/Scenes/LiveConfigExamples.unity` and enable the **LiveConfigExamples** object to see the focused API callbacks in the Console. Enter Play Mode to try polling. Subscription and binding examples also react in Edit Mode.
+The **LiveConfigExamples** object in the scene drives the gallery and prints the focused API callbacks to the Console. Polling runs in Play Mode. Subscription and binding examples also react in Edit Mode.
 
 To restore pristine examples, first save any local changes you want to keep outside the imported sample folder, then reimport **Usage Examples** through Package Manager. A normal import is ready to run without additional asset setup.
 
@@ -22,6 +32,7 @@ To restore pristine examples, first save any local changes you want to keep outs
 
 | Example | What it demonstrates |
 | --- | --- |
+| `LiveConfigGallery` | In-scene UI that reads the existing examples and visualizes config changes during Play Mode. |
 | `LiveConfigTargetLab` | A visual authoring tool that writes config settings, requests a diff, and observes the resulting changes through subscriptions. |
 | `SampleWeaponConfig` | Private serialized fields, public getters, a serialized auto-property, nested tracked structs, and an atomic struct. |
 | `SamplePresentationConfig` | A second independent config used by the same consumer. |

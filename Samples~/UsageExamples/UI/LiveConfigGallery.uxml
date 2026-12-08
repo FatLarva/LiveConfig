@@ -1,0 +1,51 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <Style src="LiveConfigGallery.uss" />
+    <ui:VisualElement class="gallery">
+        <ui:VisualElement class="gallery-rail">
+            <ui:VisualElement class="gallery-brand">
+                <ui:Label class="gallery-brand-title" text="LiveConfig" />
+                <ui:Label class="gallery-brand-caption" text="Usage examples" />
+            </ui:VisualElement>
+            <ui:Button name="range-tab" class="gallery-tab is-active" text="Target range" />
+            <ui:Button name="polling-tab" class="gallery-tab" text="Polling" />
+            <ui:Button name="subscriptions-tab" class="gallery-tab" text="Subscriptions" />
+            <ui:Button name="plain-tab" class="gallery-tab" text="Plain C#" />
+            <ui:Button name="lifecycle-tab" class="gallery-tab" text="Lifecycle" />
+            <ui:Button name="references-tab" class="gallery-tab" text="Managed references" />
+        </ui:VisualElement>
+
+        <ui:VisualElement class="gallery-main">
+            <ui:VisualElement class="gallery-heading">
+                <ui:Label name="screen-title" class="gallery-title" text="Target range" />
+                <ui:Label name="screen-description" class="gallery-description" />
+            </ui:VisualElement>
+
+            <ui:VisualElement class="gallery-content">
+                <ui:VisualElement name="visual-host" class="gallery-board" />
+                <ui:VisualElement class="gallery-metrics">
+                    <ui:VisualElement class="gallery-metric gallery-metric-primary">
+                        <ui:Label name="metric-a-name" class="gallery-metric-name" />
+                        <ui:Label name="metric-a-value" class="gallery-metric-value" />
+                    </ui:VisualElement>
+                    <ui:VisualElement class="gallery-metric">
+                        <ui:Label name="metric-b-name" class="gallery-metric-name" />
+                        <ui:Label name="metric-b-value" class="gallery-metric-value" />
+                    </ui:VisualElement>
+                    <ui:VisualElement class="gallery-metric">
+                        <ui:Label name="metric-c-name" class="gallery-metric-name" />
+                        <ui:Label name="metric-c-value" class="gallery-metric-value" />
+                    </ui:VisualElement>
+                    <ui:Label name="status" class="gallery-status" />
+                </ui:VisualElement>
+            </ui:VisualElement>
+
+            <ui:VisualElement class="gallery-footer">
+                <ui:Label class="gallery-help" text="Tune the sample assets in the Inspector or Target Lab." />
+                <ui:VisualElement name="range-actions" class="gallery-actions">
+                    <ui:Button name="reset-button" class="gallery-action" text="Reset" />
+                    <ui:Button name="reload-button" class="gallery-action gallery-action-primary" text="Reload" />
+                </ui:VisualElement>
+            </ui:VisualElement>
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>

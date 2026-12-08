@@ -171,6 +171,10 @@ PrefabInstance:
       propertyPath: m_Name
       value: LiveConfigExamples
       objectReference: {fileID: 0}
+    - target: {fileID: 8023095989735024760, guid: 58cc49032905df9458ddcb22debc4032, type: 3}
+      propertyPath: m_IsActive
+      value: 1
+      objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
@@ -259,9 +263,151 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1315374368 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 299015996670568904, guid: 58cc49032905df9458ddcb22debc4032, type: 3}
+  m_PrefabInstance: {fileID: 1228350720}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a121311ef83d88642acb9d10eb3859bc, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: FatLarva.LiveConfig.Samples.Consumers::FatLarva.LiveConfig.Samples.PlainConsumerExample
+--- !u!114 &1315374369 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 8128130350624119968, guid: 58cc49032905df9458ddcb22debc4032, type: 3}
+  m_PrefabInstance: {fileID: 1228350720}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 42211dd36cd4e9d47b51e5e4d15f955b, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: FatLarva.LiveConfig.Samples.Consumers::FatLarva.LiveConfig.Samples.LifecycleExample
+--- !u!114 &1315374370 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 5053004314413582434, guid: 58cc49032905df9458ddcb22debc4032, type: 3}
+  m_PrefabInstance: {fileID: 1228350720}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2b31986005333cf46aeff641bae09edc, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: FatLarva.LiveConfig.Samples.Consumers::FatLarva.LiveConfig.Samples.ManagedReferenceExample
+--- !u!114 &1315374371 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 1437018761322116409, guid: 58cc49032905df9458ddcb22debc4032, type: 3}
+  m_PrefabInstance: {fileID: 1228350720}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8b37d51c51b8104499f5b522eef06345, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: FatLarva.LiveConfig.Samples.Consumers::FatLarva.LiveConfig.Samples.BindingExample
+--- !u!114 &1315374372 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 2601067496321483684, guid: 58cc49032905df9458ddcb22debc4032, type: 3}
+  m_PrefabInstance: {fileID: 1228350720}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9290bf915e5de5440866d8b144358fda, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: FatLarva.LiveConfig.Samples.Consumers::FatLarva.LiveConfig.Samples.SubscriptionExample
+--- !u!114 &1315374373 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 2706002953517026360, guid: 58cc49032905df9458ddcb22debc4032, type: 3}
+  m_PrefabInstance: {fileID: 1228350720}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8af8469434bbf8b44a2540dfa642fd6d, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: FatLarva.LiveConfig.Samples.Consumers::FatLarva.LiveConfig.Samples.PollingExample
+--- !u!1 &2067806947
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 2067806950}
+  - component: {fileID: 2067806949}
+  - component: {fileID: 2067806948}
+  m_Layer: 0
+  m_Name: LiveConfig Gallery
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &2067806948
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2067806947}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 187dee071eab4074e877ea8be89b712e, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: FatLarva.LiveConfig.Samples.Consumers::FatLarva.LiveConfig.Samples.LiveConfigGallery
+  _weapon: {fileID: 11400000, guid: 18b5ced049c0ad2419ac768117ecc92e, type: 2}
+  _polling: {fileID: 1315374373}
+  _subscriptions: {fileID: 1315374372}
+  _bindings: {fileID: 1315374371}
+  _plain: {fileID: 1315374368}
+  _lifecycle: {fileID: 1315374369}
+  _references: {fileID: 1315374370}
+--- !u!114 &2067806949
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2067806947}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 19102, guid: 0000000000000000e000000000000000, type: 0}
+  m_Name: 
+  m_EditorClassIdentifier: UnityEngine.dll::UnityEngine.UIElements.UIDocument
+  m_PanelSettings: {fileID: 11400000, guid: 3c49993ffe0b1da49ab32a11db3ae47a, type: 2}
+  m_ParentUI: {fileID: 0}
+  sourceAsset: {fileID: 9197481963319205126, guid: 797c6af857c9b4b459b27f610980bced, type: 3}
+  m_SortingOrder: 0
+  m_Position: 0
+  m_WorldSpaceSizeMode: 1
+  m_WorldSpaceWidth: 1920
+  m_WorldSpaceHeight: 1080
+  m_PivotReferenceSize: 0
+  m_Pivot: 0
+  m_WorldSpaceCollider: {fileID: 0}
+--- !u!4 &2067806950
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2067806947}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
   m_Roots:
   - {fileID: 1228350720}
   - {fileID: 1274849959}
+  - {fileID: 2067806950}
