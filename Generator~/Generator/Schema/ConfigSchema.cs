@@ -109,7 +109,8 @@ namespace FatLarva.LiveConfig.Generator
         internal static ConfigSchema Build(Compilation compilation, INamedTypeSymbol config, Action<Diagnostic> report)
         {
             var scriptableObject = compilation.GetTypeByMetadataName("UnityEngine.ScriptableObject");
-            if (!EmitterHelpers.IsSupportedPartial(config) || !DerivesFrom(config.BaseType, scriptableObject))
+            if (config.Arity != 0 || !EmitterHelpers.IsSupportedPartial(config) ||
+                !DerivesFrom(config.BaseType, scriptableObject))
             {
                 report(Diagnostic.Create(InvalidConfig, config.Locations.FirstOrDefault(),
                     $"'{config.Name}' must be a top-level, non-generic partial ScriptableObject class."));

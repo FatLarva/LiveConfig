@@ -81,7 +81,7 @@ namespace FatLarva.LiveConfig.Generator
     {
         internal static bool IsSupportedPartial(INamedTypeSymbol type)
         {
-            return type.TypeKind == TypeKind.Class && !type.IsStatic && !type.IsRecord && type.Arity == 0 &&
+            return type.TypeKind == TypeKind.Class && !type.IsStatic && !type.IsRecord &&
                 type.ContainingType == null && type.DeclaringSyntaxReferences.Any(reference =>
                     reference.GetSyntax() is ClassDeclarationSyntax declaration &&
                     declaration.Modifiers.Any(SyntaxKind.PartialKeyword) &&
@@ -115,7 +115,10 @@ namespace FatLarva.LiveConfig.Generator
                 indent = "    ";
             }
 
-            builder.AppendLine($"{indent}partial class {Id(type.Name)}");
+            var parameters = type.Arity == 0
+                ? ""
+                : "<" + string.Join(", ", type.TypeParameters.Select(parameter => Id(parameter.Name))) + ">";
+            builder.AppendLine($"{indent}partial class {Id(type.Name)}{parameters}");
             builder.AppendLine(indent + "{");
             foreach (var line in members.TrimEnd().Split('\n'))
             {

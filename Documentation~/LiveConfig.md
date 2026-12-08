@@ -140,7 +140,9 @@ The root view contains changed top-level IDs, including the ID of a changed bran
 
 ## Bind consumer members
 
-On a partial consumer class, put `[TrackChange(nameof(_weaponConfig), "Aim.Spread")]` on a writable instance field with the exact value type. Call the generated `SetupLiveConfig()` after assigning the configs and `DisposeLiveConfig()` when the consumer is disabled or disposed. The generated code owns the subscriptions for every config named in the consumer's attributes. Setup initializes bound fields immediately. Calling setup again replaces the existing subscriptions, and disposal is safe to repeat.
+On a top-level partial consumer class, put `[TrackChange(nameof(_weaponConfig), "Aim.Spread")]` on a writable instance field with the exact value type. The consumer calls its private generated `SetupLiveConfig()` after assigning the configs and its private `DisposeLiveConfig()` when disabled or disposed. Both calls must be direct calls from the consumer's instance members. Missing setup is error `LCFG106`, and missing disposal is error `LCFG107`. To opt out of automatic binding, remove every `[TrackChange]` and the calls to both generated methods from that consumer. The generated code owns the subscriptions for every config named in the consumer's attributes. Setup initializes bound fields immediately. Calling setup again replaces the existing subscriptions, and disposal is safe to repeat.
+
+A consumer can declare type parameters. Declare each config source with its concrete `[LiveConfig]` type so the generator can validate the tracked path and its value type.
 
 For a MonoBehaviour, keep ordinary initialization in `OnEnable` and guard the tracking calls:
 

@@ -13,10 +13,10 @@ namespace FatLarva.LiveConfig.Generator
     {
         private static readonly DiagnosticDescriptor MissingSetup = new DiagnosticDescriptor(
             "LCFG106", "LiveConfig setup call is missing", "{0}",
-            "LiveConfig", DiagnosticSeverity.Warning, true);
+            "LiveConfig", DiagnosticSeverity.Error, true);
         private static readonly DiagnosticDescriptor MissingDisposal = new DiagnosticDescriptor(
             "LCFG107", "LiveConfig disposal call is missing", "{0}",
-            "LiveConfig", DiagnosticSeverity.Warning, true);
+            "LiveConfig", DiagnosticSeverity.Error, true);
 
         public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
             ImmutableArray.Create(MissingSetup, MissingDisposal);

@@ -27,7 +27,7 @@ namespace FatLarva.LiveConfig.Generator
             if (!EmitterHelpers.IsSupportedPartial(consumer))
             {
                 Report(context, InvalidConsumer, consumerLocation,
-                    $"TrackChange consumer '{consumer.Name}' must be a top-level, non-generic, partial instance class.");
+                    $"TrackChange consumer '{consumer.Name}' must be a top-level partial instance class.");
                 return;
             }
 
@@ -60,7 +60,9 @@ namespace FatLarva.LiveConfig.Generator
 
             if (isValid && sources.Count != 0)
             {
-                var hintName = consumer.ToDisplayString() + ".LiveConfig.Bindings.g.cs";
+                var ns = consumer.ContainingNamespace;
+                var typeName = ns.IsGlobalNamespace ? consumer.MetadataName : $"{ns.ToDisplayString()}.{consumer.MetadataName}";
+                var hintName = typeName + ".LiveConfig.Bindings.g.cs";
                 context.AddSource(hintName, EmitterHelpers.Wrap(consumer, WriteBindingMethod(sources.Values)));
             }
         }
@@ -220,7 +222,8 @@ namespace FatLarva.LiveConfig.Generator
                 return false;
             }
 
-            if (config.DeclaringSyntaxReferences.Length == 0)
+            // A project reference may expose both source declarations and generated members in the IDE.
+            if (!SymbolEqualityComparer.Default.Equals(config.ContainingAssembly, compilation.Assembly))
             {
                 return TryFindExportedPath(config, path, out valueType, out bit, out readerName);
             }
@@ -281,13 +284,13 @@ namespace FatLarva.LiveConfig.Generator
             var source = new StringBuilder();
             source.AppendLine("private global::System.IDisposable _liveConfigSubscriptions;");
             source.AppendLine();
-            source.AppendLine("public void SetupLiveConfig()");
+            source.AppendLine("private void SetupLiveConfig()");
             source.AppendLine("{");
             source.AppendLine("    DisposeLiveConfig();");
             source.AppendLine("    _liveConfigSubscriptions = CreateLiveConfigSubscriptions();");
             source.AppendLine("}");
             source.AppendLine();
-            source.AppendLine("public void DisposeLiveConfig()");
+            source.AppendLine("private void DisposeLiveConfig()");
             source.AppendLine("{");
             source.AppendLine("    _liveConfigSubscriptions?.Dispose();");
             source.AppendLine("    _liveConfigSubscriptions = null;");

@@ -84,7 +84,7 @@ For automatic binding, annotate a writable field or a one-argument `void` method
 private int _cachedDamage;
 ```
 
-Initialize the cached value from `_weaponConfig.Damage` in ordinary code so it also works in a Player. In Editor code, call generated `SetupLiveConfig()` after assigning config references and `DisposeLiveConfig()` when the consumer is disabled or disposed. The generated methods own their subscription handles. The usage sample includes MonoBehaviour and plain C# lifetimes.
+Initialize the cached value from `_weaponConfig.Damage` in ordinary code so it also works in a Player. In Editor code, call the private generated `SetupLiveConfig()` directly from the consumer after assigning config references. Call the private `DisposeLiveConfig()` directly when the consumer is disabled or disposed. Each missing call is a compile error. The generated methods own their subscription handles. The usage sample includes MonoBehaviour and plain C# lifetimes.
 
 ## Behavior
 
