@@ -671,8 +671,8 @@ namespace FatLarva.LiveConfig.Generator
                 bits.Add(node.Bit);
             }
 
-            if (node.Children == null || (node.SnapshotKind == SnapshotKind.SerializedProperty &&
-                                          node.Symbol.Type.TypeKind == TypeKind.Class))
+            string serializedStruct = null;
+            if (node.Children == null || node.SnapshotKind == SnapshotKind.SerializedProperty)
             {
                 var leaf = new SnapshotLeaf(node.Symbol.Type, "Value" + _leaves.Count, bits.ToArray(),
                     node.SnapshotKind);
@@ -681,7 +681,13 @@ namespace FatLarva.LiveConfig.Generator
                 switch (node.SnapshotKind)
                 {
                     case SnapshotKind.SerializedProperty:
-                        var allowMissing = insideInlineClass ? ", allowMissing: true" : "";
+                        // Unity may omit an entire struct whose fields it cannot serialize.
+                        if (node.Symbol.Type.IsValueType)
+                        {
+                            serializedStruct = $"snapshot.{leaf.Name}";
+                        }
+
+                        var allowMissing = insideInlineClass || serializedStruct != null ? ", allowMissing: true" : "";
                         read = $"{Library}ManagedReferenceSnapshot.Capture(serialized, " +
                                $"{EmitterHelpers.Literal(serializedPath)}{allowMissing})";
                         break;
@@ -708,10 +714,10 @@ namespace FatLarva.LiveConfig.Generator
                     Line($"    var {value} = {ReadField(instance, ownerType, node.Symbol)};");
                 }
 
-                var guardOwner = value != null && branchType.IsReferenceType;
-                if (guardOwner)
+                var present = serializedStruct ?? (branchType.IsReferenceType ? value : null);
+                if (present != null)
                 {
-                    Line($"    if ({value} is object)");
+                    Line($"    if ({present} is object)");
                     Line("    {");
                     _indent++;
                 }
@@ -722,7 +728,7 @@ namespace FatLarva.LiveConfig.Generator
                         bits, insideInlineClass || branchType.IsReferenceType);
                 }
 
-                if (guardOwner)
+                if (present != null)
                 {
                     _indent--;
                     Line("    }");

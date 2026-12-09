@@ -98,9 +98,8 @@ namespace FatLarva.LiveConfig.Generator
                 }
             }
 
-            var expandedClasses = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
             Roots = ReadFields(hierarchy.SelectMany(x => x.GetMembers().OfType<IFieldSymbol>()), "", report,
-                expandedClasses, out _);
+                new List<INamedTypeSymbol>(), out _);
             AssignBits(Roots);
             var usedReaderNames = new HashSet<string>(hierarchy.SelectMany(x => x.GetMembers()).Select(x => x.Name),
                 StringComparer.Ordinal);
@@ -279,7 +278,7 @@ namespace FatLarva.LiveConfig.Generator
 
         internal static bool IsUserStruct(ITypeSymbol type)
         {
-            return type is INamedTypeSymbol named && named.TypeKind == TypeKind.Struct && named.Arity == 0
+            return type is INamedTypeSymbol named && named.TypeKind == TypeKind.Struct && !named.IsUnboundGenericType
                    && !named.IsRefLikeType && IsCustomSerializableType(named)
                    && !UnityValueTypes.Contains(named.ToDisplayString()) && !IsValueLeaf(named);
         }
@@ -348,10 +347,13 @@ namespace FatLarva.LiveConfig.Generator
                 return false;
             }
 
+            if (IsCurveOrGradient(named))
+            {
+                return true;
+            }
+
             switch (named.ToDisplayString())
             {
-                case "UnityEngine.AnimationCurve":
-                case "UnityEngine.Gradient":
                 case "UnityEngine.GUIStyle":
                 case "UnityEngine.RectOffset":
                 case "UnityEngine.PropertyName":
@@ -360,6 +362,27 @@ namespace FatLarva.LiveConfig.Generator
             }
 
             return IsCustomSerializableType(named);
+        }
+
+        private static bool IsCurveOrGradient(ITypeSymbol type)
+        {
+            var name = type.ToDisplayString();
+            return name == "UnityEngine.AnimationCurve" || name == "UnityEngine.Gradient";
+        }
+
+        private static bool ContainsTypeArgument(INamedTypeSymbol owner, ITypeSymbol candidate)
+        {
+            for (var type = owner; type != null; type = type.ContainingType)
+            {
+                if (type.TypeArguments.Any(argument => SymbolEqualityComparer.Default.Equals(argument, candidate) ||
+                                                       (argument is INamedTypeSymbol named &&
+                                                        ContainsTypeArgument(named, candidate))))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static bool IsCustomSerializableType(INamedTypeSymbol type)
@@ -410,7 +433,7 @@ namespace FatLarva.LiveConfig.Generator
             IEnumerable<IFieldSymbol> fields,
             string prefix,
             Action<Diagnostic> report,
-            HashSet<INamedTypeSymbol> expandedClasses,
+            List<INamedTypeSymbol> ancestors,
             out bool hasSkippedFields,
             bool canReadOwner = true,
             bool exposeFields = true
@@ -450,7 +473,7 @@ namespace FatLarva.LiveConfig.Generator
                 }
 
                 var snapshotKind = SnapshotKind.Value;
-                if (isManagedReference)
+                if (isManagedReference || IsCurveOrGradient(field.Type))
                 {
                     snapshotKind = SnapshotKind.SerializedProperty;
                 }
@@ -509,30 +532,30 @@ namespace FatLarva.LiveConfig.Generator
                 }
 
                 List<ConfigNode> children = null;
-                if (isStruct && !isManagedReference)
+                if ((isStruct || isInlineClass) && !isManagedReference)
                 {
-                    children = ReadFields(field.Type.GetMembers().OfType<IFieldSymbol>(), path + ".", report,
-                        expandedClasses, out var skipped, canReadField, exposeFields && tracksChildren);
-                    hasSkippedFields |= skipped || field.Type.DeclaringSyntaxReferences.IsEmpty;
-                }
-                else if (isInlineClass)
-                {
-                    var classType = (INamedTypeSymbol)field.Type;
+                    var fieldType = (INamedTypeSymbol)field.Type;
                     var expand = exposeFields && tracksChildren;
-                    var hierarchy = InlineClassHierarchy(classType).ToArray();
+                    var hierarchy = isStruct ? new[] { fieldType } : InlineClassHierarchy(fieldType).ToArray();
                     // Reference assemblies can strip private members. Keep a serialized snapshot for external layouts.
                     var completeLayout = canReadField && hierarchy.All(type => !type.DeclaringSyntaxReferences.IsEmpty);
-                    if ((expand || completeLayout) && expandedClasses.Add(classType.OriginalDefinition))
+                    var previous = ancestors.LastOrDefault(type =>
+                        SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, fieldType.OriginalDefinition));
+                    // Box<Box<int>> contains a finite Box<int>. A self-containing or growing struct is invalid C#,
+                    // but Roslyn still runs generators while that declaration is being edited.
+                    if ((expand || completeLayout) &&
+                        (previous == null || (isStruct && ContainsTypeArgument(previous, fieldType))))
                     {
-                        // In atomic mode an unsupported member selects a serialized snapshot for the whole class.
+                        // In atomic mode an unsupported member selects a snapshot of the entire serialized field.
                         // Member diagnostics and child IDs are relevant only when the path is exposed.
+                        ancestors.Add(fieldType);
                         children = ReadFields(hierarchy.SelectMany(type => type.GetMembers().OfType<IFieldSymbol>()),
                             path + ".", expand
                                 ? report
                                 : _ =>
                                 {
-                                }, expandedClasses, out var skipped, canReadField, expand);
-                        expandedClasses.Remove(classType.OriginalDefinition);
+                                }, ancestors, out var skipped, canReadField, expand);
+                        ancestors.RemoveAt(ancestors.Count - 1);
                         completeLayout &= !skipped && children.Count != 0;
                     }
                     else if (expand)
@@ -555,9 +578,7 @@ namespace FatLarva.LiveConfig.Generator
                 if (children != null && children.Count == 0)
                 {
                     report(Diagnostic.Create(tracksChildren ? InvalidBranch : UnsupportedField, location, path,
-                        isInlineClass
-                            ? "no supported serialized child fields are visible. Remove [TrackChildren] to track the class as one field."
-                            : "the struct has no supported serialized fields."));
+                        "no supported serialized child fields are visible. Remove [TrackChildren] to track the whole field."));
                     hasSkippedFields = true;
                     continue;
                 }
