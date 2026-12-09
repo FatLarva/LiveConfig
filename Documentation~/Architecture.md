@@ -85,7 +85,9 @@ Placement before `ScriptRunBehaviourUpdate` gives polling consumers access durin
 
 ## Comparing values and representing changes
 
-`ConfigSchema` builds a compile-time schema for supported serialized fields. A custom serialized struct is an atomic field by default. `[TrackChildren]` exposes direct child IDs, and applying it again to a child branch exposes that branch's children. A changed leaf sets its own bit and the bits of its exposed ancestors. As a result, testing `WeaponConfig.Field.Aim` detects a change under `Aim`, while testing `WeaponConfig.AimField.Spread` filters to `Spread`.
+`ConfigSchema` builds a compile-time schema for supported serialized fields. An inline serialized class or struct is an atomic field by default. `[TrackChildren]` exposes direct child IDs, and applying it again to a child branch exposes that branch's children. A changed leaf sets its own bit and the bits of its exposed ancestors. As a result, testing `WeaponConfig.Field.Aim` detects a change under `Aim`, while testing `WeaponConfig.AimField.Spread` filters to `Spread`.
+
+An Inspector edit can modify an inline class in place. LiveConfig captures the serialized values independently of that instance, so comparing against the previous baseline detects the edit. Replacing an inline instance with another instance with the same serialized values leaves its flag clear. An expanded class exposes supported serialized fields declared by its base classes, including private fields marked `[SerializeField]`. For a recursive class, leave the field that refers back to the enclosing type unmarked to keep the generated paths finite.
 
 Generated code captures the selected values into a typed snapshot, compares them against the previous baseline, and advances the baseline. Ordinary values use `EqualityComparer<T>.Default`. Unity object fields use managed reference identity, so modifying a referenced object's contents leaves the reference field unchanged. The generator uses direct access where possible and caches typed reader delegates for otherwise inaccessible serialized fields. Comparison happens once per requested config per phase. Polling and subscription filters use the mask already produced by that comparison.
 
@@ -97,7 +99,7 @@ For scalars, strings, supported Unity value types and Unity object references, `
 
 ### Managed-reference fields
 
-`[SerializeReference]` is atomic at the field boundary. A class or interface field, or a one-dimensional array or `List<T>` of managed references, gets one ID where its containing path is exposed. A managed reference inside a serialized struct also contributes to the enclosing struct's change flag. `[TrackChildren]` on that struct can expose the reference field's own ID. The declared type can allow several concrete serialized layouts, so the generator keeps those runtime layouts outside the typed path schema. `[TrackChildren]` on the managed-reference field reports `LCFG003`.
+`[SerializeReference]` is atomic at the field boundary. A class or interface field, or a one-dimensional array or `List<T>` of managed references, gets one ID where its containing path is exposed. A managed reference inside an inline class or struct also contributes to the enclosing field's change flag. `[TrackChildren]` on the enclosing field can expose the reference field's own ID. The declared type can allow several concrete serialized layouts, so the generator keeps those runtime layouts outside the typed path schema. `[TrackChildren]` on the managed-reference field reports `LCFG003`.
 
 A config that tracks managed references opens one fresh `SerializedObject` during each baseline or comparison capture and disposes it afterward. `ManagedReferenceSnapshot` uses `SerializedProperty` to read each relevant subtree on the Editor thread. It compares the copied serialized structure and leaf values exactly. For managed-reference edges it also keeps Unity's ID, the concrete type, and the instance identity. This detects an in-place edit, a replacement with equal serialized data, a type change, and transitions to or from `null`. The property content hash alone can miss edits below managed-reference edges.
 
@@ -133,7 +135,7 @@ The folders organize source files within the existing namespaces and assemblies.
 
 - Main-thread access is required for tracker creation, polling, subscribing, disposal, diffing, and dispatch. The `OnValidate` request path enqueues by managed reference identity without calling Unity APIs or accessing `Live`. This allows it to run on a loading thread. The public `config.Live` entry point belongs on the Editor thread.
 - Direct writes require an explicit diff request unless they also reach a supported Unity notification path. Asset changes from disk imports or custom tools are observed when Unity sends a supported notification for an already tracked instance or that code requests a diff. A reload captures a new baseline. For a custom tool that must publish a change, use `Live.RequestDiff()` after modifying the existing config on the Editor thread.
-- Ordinary arrays support a single dimension. Jagged arrays, multidimensional arrays, ordinary `List<T>` fields, and standalone inline mutable class fields do not get generated paths. A reference to another Unity asset is tracked by identity. Give the referenced asset its own LiveConfig tracker if consumers need to observe its fields.
+- Ordinary arrays support a single dimension. Jagged arrays, multidimensional arrays and ordinary `List<T>` fields do not get generated paths. A reference to another Unity asset is tracked by identity. Give the referenced asset its own LiveConfig tracker if consumers need to observe its fields.
 
 ## Editor verification scenarios
 

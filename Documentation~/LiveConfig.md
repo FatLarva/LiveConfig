@@ -7,7 +7,7 @@ Use `[LiveConfig]`, `[TrackChildren]`, and `[TrackChange]` in shared code. The c
 ## Define a config
 
 - Put `[LiveConfig]` on a top-level, non-generic partial `ScriptableObject` class.
-- A serialized `[Serializable]` struct is tracked as one field by default. Put `[TrackChildren]` on a struct field to expose typed IDs for its children. Use the attribute on each branch that should expose its own children.
+- An inline `[Serializable]` class or struct is tracked as one field by default. Put `[TrackChildren]` on the containing field to expose typed IDs for its direct children. Apply it again to each nested field whose children you want to address.
 - An ordinary one-dimensional serialized array such as `float[]` is tracked as one field. Element edits, size changes, and reordering different values all report the array's ID.
 - A `[SerializeReference]` field is tracked as one field. This covers a single managed reference and one-dimensional arrays or `List<T>` of managed references. A change inside the serialized graph reports the field's ID.
 - Bindings use case-sensitive paths such as `Aim.Spread`. Each segment is the serialized field name with leading underscores removed and its first character capitalized. For a serialized auto-property, use the property name.
@@ -27,6 +27,32 @@ private void OnEnable()
 #endif
 }
 ```
+
+### Track an inline class
+
+The same class can have different tracking granularity in two fields of a config.
+
+```csharp
+using System;
+using FatLarva.LiveConfig;
+using UnityEngine;
+
+[Serializable]
+public sealed class AimSettings
+{
+    [SerializeField] private float _spread;
+    public float Spread => _spread;
+}
+
+[LiveConfig]
+public sealed partial class WeaponConfig : ScriptableObject
+{
+    [SerializeField] private AimSettings _hipFire = new AimSettings();
+    [SerializeField, TrackChildren] private AimSettings _aim = new AimSettings();
+}
+```
+
+Editing **Hip Fire → Spread** in the Inspector sets `WeaponConfig.Field.HipFire`. Editing **Aim → Spread** sets both `WeaponConfig.Field.Aim` and `WeaponConfig.AimField.Spread`. Pass any of these IDs to `config.Live.HasChanged` or `config.Live.Subscribe`. The corresponding `[TrackChange]` paths are `"HipFire"`, `"Aim"`, and `"Aim.Spread"`.
 
 ### Track an array
 
@@ -192,6 +218,6 @@ Bindings read accessible fields and corresponding properties directly. Other pat
 
 Import **Source Generator Setup** from LiveConfig's **Samples** section in Package Manager, then follow its [setup instructions](../Samples~/SourceGeneratorSetup/README.md). Open **Tools > Source Gen Builder** and build the **LiveConfig** profile. It installs `LiveConfig.Attributes.dll` for Editor and Player compilation and `LiveConfig.Generator.dll` as a Roslyn analyzer in `Assets/GeneratorsAndAnalyzers/`.
 
-After Unity finishes compiling, import **Usage Examples** and open `Assets/Samples/LiveConfig/<version>/Usage Examples/Scenes/LiveConfigExamples.unity`. The included prefab already references the sample configs in the adjacent `Data` folder. Edit those assets in the Inspector while watching the Console. Enter Play Mode for polling; the enabled `ExecuteAlways` examples also demonstrate subscriptions and bindings in Edit Mode. Follow the sample's [usage guide](../Samples~/UsageExamples/README.md) for nested branches, atomic structs, serialized auto-properties, multiple configs, inherited lifecycle hooks, plain C# consumers, and managed references.
+After Unity finishes compiling, import **Usage Examples** and open `Assets/Samples/LiveConfig/<version>/Usage Examples/Scenes/LiveConfigExamples.unity`. The included prefab already references the sample configs in the adjacent `Data` folder. Edit those assets in the Inspector while watching the Console. Enter Play Mode for polling; the enabled `ExecuteAlways` examples also demonstrate subscriptions and bindings in Edit Mode. Follow the sample's [usage guide](../Samples~/UsageExamples/README.md) for inline classes, nested branches, atomic structs, serialized auto-properties, multiple configs, inherited lifecycle hooks, plain C# consumers, and managed references.
 
 The sample ships ready to run. To restore pristine examples, first save any local changes you want to keep outside the imported sample folder, then reimport **Usage Examples** through Package Manager. Rebuild the Source Gen Builder profile after changing or updating generator source.

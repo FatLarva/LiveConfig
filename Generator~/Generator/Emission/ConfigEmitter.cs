@@ -84,9 +84,9 @@ namespace FatLarva.LiveConfig.Generator
             _compilation = compilation;
         }
 
-        internal static void Emit(GeneratorExecutionContext context, ConfigSchema schema)
+        internal static void Emit(GeneratorExecutionContext context, Compilation compilation, ConfigSchema schema)
         {
-            var emitter = new ConfigEmitter(schema, context.Compilation);
+            var emitter = new ConfigEmitter(schema, compilation);
             emitter.WriteConfig();
             context.AddSource(schema.Type.ToDisplayString() + ".LiveConfig.g.cs",
                 EmitterHelpers.Wrap(schema.Type, emitter._code.ToString()));
@@ -196,7 +196,7 @@ namespace FatLarva.LiveConfig.Generator
             WriteSubscriptions();
             foreach (var node in _schema.Roots)
             {
-                WritePathReaders(node, "_owner");
+                WritePathReaders(node, "_owner", _schema.Type);
             }
 
             WriteSnapshot();
@@ -424,14 +424,15 @@ namespace FatLarva.LiveConfig.Generator
             Line("    }");
         }
 
-        private void WritePathReaders(ConfigNode node, string instance)
+        private void WritePathReaders(ConfigNode node, string instance, INamedTypeSymbol ownerType)
         {
             if (node.ReaderName == null)
             {
                 return;
             }
 
-            var expression = ReadField(instance, node.Symbol);
+            var guardOwner = instance != "_owner" && ownerType.IsReferenceType;
+            var expression = ReadField(guardOwner ? "parent" : instance, ownerType, node.Symbol);
             var type = node.Symbol.Type;
             var path = EmitterHelpers.Literal(node.LogicalPath);
             Line();
@@ -440,13 +441,23 @@ namespace FatLarva.LiveConfig.Generator
                 "[global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]");
             Line($"{ReaderAccessibility(type)} {EmitterHelpers.TypeName(type)} {EmitterHelpers.Id(node.ReaderName)}()");
             Line("{");
-            Line($"    return {expression};");
+            if (guardOwner)
+            {
+                Line($"    var parent = {instance};");
+                Line($"    return parent is null ? default : {expression};");
+            }
+            else
+            {
+                Line($"    return {expression};");
+            }
+
             Line("}");
             if (node.TracksChildren)
             {
+                var childOwner = guardOwner ? EmitterHelpers.Id(node.ReaderName) + "()" : expression;
                 foreach (var child in node.Children)
                 {
-                    WritePathReaders(child, expression);
+                    WritePathReaders(child, childOwner, (INamedTypeSymbol)type);
                 }
             }
         }
@@ -494,13 +505,13 @@ namespace FatLarva.LiveConfig.Generator
             return accessibility;
         }
 
-        private string ReadField(string instance, IFieldSymbol field)
+        private string ReadField(string instance, INamedTypeSymbol ownerType, IFieldSymbol field)
         {
-            if (field.AssociatedSymbol is IPropertySymbol property && property.GetMethod != null &&
+            if (ConfigSchema.AutoProperty(field) is IPropertySymbol property && property.GetMethod != null &&
                 !property.GetMethod.IsVirtual && !property.GetMethod.IsOverride &&
                 _compilation.IsSymbolAccessibleWithin(property.GetMethod, _schema.Type))
             {
-                var owner = QualifyFieldOwner(instance, property.GetMethod, property.Name);
+                var owner = QualifyFieldOwner(instance, ownerType, property.GetMethod, property.Name);
                 if (owner != null)
                 {
                     return owner + "." + EmitterHelpers.Id(property.Name);
@@ -509,7 +520,7 @@ namespace FatLarva.LiveConfig.Generator
 
             if (field.CanBeReferencedByName && _compilation.IsSymbolAccessibleWithin(field, _schema.Type))
             {
-                var owner = QualifyFieldOwner(instance, field, field.Name);
+                var owner = QualifyFieldOwner(instance, ownerType, field, field.Name);
                 if (owner != null)
                 {
                     return owner + "." + EmitterHelpers.Id(field.Name);
@@ -545,14 +556,9 @@ namespace FatLarva.LiveConfig.Generator
             return false;
         }
 
-        private string QualifyFieldOwner(string instance, ISymbol member, string name)
+        private string QualifyFieldOwner(string instance, INamedTypeSymbol ownerType, ISymbol member, string name)
         {
-            if (instance != "_owner")
-            {
-                return instance;
-            }
-
-            for (var type = _schema.Type;
+            for (var type = ownerType;
                  !SymbolEqualityComparer.Default.Equals(type, member.ContainingType);
                  type = type.BaseType)
             {
@@ -586,7 +592,7 @@ namespace FatLarva.LiveConfig.Generator
             var bits = new List<int>();
             foreach (var root in _schema.Roots)
             {
-                WriteCapture(root, "_owner", root.Symbol.MetadataName, bits);
+                WriteCapture(root, "_owner", _schema.Type, root.Symbol.MetadataName, bits, false);
             }
 
             Line("    return snapshot;");
@@ -642,14 +648,22 @@ namespace FatLarva.LiveConfig.Generator
                                      (node.Children != null && NeedsSerializedObject(node.Children)));
         }
 
-        private void WriteCapture(ConfigNode node, string instance, string serializedPath, List<int> bits)
+        private void WriteCapture(
+            ConfigNode node,
+            string instance,
+            INamedTypeSymbol ownerType,
+            string serializedPath,
+            List<int> bits,
+            bool insideInlineClass
+        )
         {
             if (node.Bit >= 0)
             {
                 bits.Add(node.Bit);
             }
 
-            if (node.Children == null)
+            if (node.Children == null || (node.SnapshotKind == SnapshotKind.SerializedProperty &&
+                                          node.Symbol.Type.TypeKind == TypeKind.Class))
             {
                 var leaf = new SnapshotLeaf(node.Symbol.Type, "Value" + _leaves.Count, bits.ToArray(),
                     node.SnapshotKind);
@@ -658,32 +672,50 @@ namespace FatLarva.LiveConfig.Generator
                 switch (node.SnapshotKind)
                 {
                     case SnapshotKind.SerializedProperty:
-                        read =
-                            $"{Library}ManagedReferenceSnapshot.Capture(serialized, {EmitterHelpers.Literal(serializedPath)})";
+                        var allowMissing = insideInlineClass ? ", allowMissing: true" : "";
+                        read = $"{Library}ManagedReferenceSnapshot.Capture(serialized, " +
+                               $"{EmitterHelpers.Literal(serializedPath)}{allowMissing})";
                         break;
                     case SnapshotKind.ValueArray:
                         read =
-                            $"{Library}ArraySnapshot.Capture({ReadField(instance, node.Symbol)}, _liveConfigBaseline.{leaf.Name})";
+                            $"{Library}ArraySnapshot.Capture({ReadField(instance, ownerType, node.Symbol)}, _liveConfigBaseline.{leaf.Name})";
                         break;
                     default:
-                        read = ReadField(instance, node.Symbol);
+                        read = ReadField(instance, ownerType, node.Symbol);
                         break;
                 }
 
                 Line($"    snapshot.{leaf.Name} = {read};");
             }
-            else
+
+            if (node.Children != null)
             {
+                var branchType = (INamedTypeSymbol)node.Symbol.Type;
                 string value = null;
                 if (node.CanReadField)
                 {
                     value = "value" + _captureIndex++;
-                    Line($"    var {value} = {ReadField(instance, node.Symbol)};");
+                    Line($"    var {value} = {ReadField(instance, ownerType, node.Symbol)};");
+                }
+
+                var guardOwner = value != null && branchType.IsReferenceType;
+                if (guardOwner)
+                {
+                    Line($"    if ({value} is object)");
+                    Line("    {");
+                    _indent++;
                 }
 
                 foreach (var child in node.Children)
                 {
-                    WriteCapture(child, value, serializedPath + "." + child.Symbol.MetadataName, bits);
+                    WriteCapture(child, value, branchType, serializedPath + "." + child.Symbol.MetadataName,
+                        bits, insideInlineClass || branchType.IsReferenceType);
+                }
+
+                if (guardOwner)
+                {
+                    _indent--;
+                    Line("    }");
                 }
             }
 

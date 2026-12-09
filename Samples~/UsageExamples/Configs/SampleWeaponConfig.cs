@@ -11,7 +11,7 @@ namespace FatLarva.LiveConfig.Samples
         [SerializeField, Min(0), Tooltip("Damage dealt by one hit.")]
         private int _damage = 20;
 
-        // Each marked struct exposes its immediate children as typed change IDs.
+        // TrackChildren exposes Spread and Recoil inside this inline class.
         [SerializeField, TrackChildren] private AimSettings _aim = new AimSettings(2, new RecoilSettings(1.5f, 0.25f));
 
         // Without TrackChildren, any serialized member change reports only Reload.
@@ -37,7 +37,7 @@ namespace FatLarva.LiveConfig.Samples
         public void SetAuthoringValues(int damage, float spread)
         {
             _damage = Mathf.Max(0, damage);
-            _aim = new AimSettings(Mathf.Max(0, spread), _aim.Recoil);
+            _aim.SetSpread(spread);
         }
 #endif
     }

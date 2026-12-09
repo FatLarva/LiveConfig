@@ -34,7 +34,7 @@ To restore pristine examples, first save any local changes you want to keep outs
 | --- | --- |
 | `LiveConfigGallery` | In-scene UI that reads the existing examples and visualizes config changes during Play Mode. |
 | `LiveConfigTargetLab` | A visual authoring tool that writes config settings, requests a diff, and observes the resulting changes through subscriptions. |
-| `SampleWeaponConfig` | Private serialized fields, read-only access to a `float[]`, a serialized auto-property, nested tracked structs, and an atomic struct. |
+| `SampleWeaponConfig` | Private serialized fields, read-only access to a `float[]`, a serialized auto-property, an inline `AimSettings` class with a nested recoil struct, and an atomic reload struct. |
 | `SamplePresentationConfig` | A second independent config used by the same consumer. |
 | `PollingExample` | Whole-config flags, field and branch checks, changed-ID enumeration, and non-consuming reads in `Update`. |
 | `SubscriptionExample` | Whole-config, field, branch, and grouped subscriptions with explicit handle ownership. |
@@ -51,7 +51,7 @@ Each scene component has explicit config references assigned in the included pre
 | Edit | Observe |
 | --- | --- |
 | Weapon damage. | Damage polling, the matching manual subscriptions, and the bound cached damage field. |
-| Aim spread. | The spread field and its enclosing Aim branch are changed. Generated assignments are current before the method callbacks run. |
+| Edit **Aim → Spread** in the Inspector or Target Lab. | The in-place edit to `AimSettings` sets `Field.Aim` and `AimField.Spread`. The spread binding updates before the whole-Aim callback runs. |
 | A recoil setting under Aim. | Nested tracked-branch flags are available independently of Spread. |
 | Reload duration or magazine size. | Reload is reported as one atomic struct; its members have no separate generated field IDs. |
 | Projectile speed. | `ProjectileSpeed` appears in the polling log's root IDs; whole-config subscribers also receive the change. |
@@ -70,7 +70,7 @@ For an edit that affects several consumers, all generated field assignments for 
 
 - Use a top-level, non-generic partial `ScriptableObject` with `[LiveConfig]`.
 - Keep serialized fields private and expose getters. A private setter on a serialized auto-property also keeps consumer access read-only.
-- A serialized struct is atomic by default. Put `[TrackChildren]` on each struct branch for which you need individual child IDs.
+- An inline `[Serializable]` class or struct is tracked as one field by default. `SampleWeaponConfig` adds `[TrackChildren]` to `_aim` to expose `Aim.Spread` and `Aim.Recoil`. Inside `AimSettings`, `_recoil` also has `[TrackChildren]`, exposing `Aim.Recoil.Kick`.
 - A `[SerializeReference]` field is always atomic. Its serialized contents are compared, including nested changes, but its runtime-dependent child layout has no generated binding paths.
 - If the config has no `OnEnable` or `OnValidate`, the generator supplies them. For existing or inherited hooks, follow `SampleLifecycleConfig`: preserve the base hook and call `InitializeLiveConfig()` or `MarkLiveConfigDirty()` directly where shown. Missing initialization is analyzer error `LCFG005`.
 - Polling needs no consumer setup. Automatic bindings use `SetupLiveConfig()` and `DisposeLiveConfig()`. Manual subscriptions own the returned handles explicitly.

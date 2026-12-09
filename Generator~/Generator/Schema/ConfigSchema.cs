@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -93,7 +96,9 @@ namespace FatLarva.LiveConfig.Generator
                 }
             }
 
-            Roots = ReadFields(hierarchy.SelectMany(x => x.GetMembers().OfType<IFieldSymbol>()), "", report);
+            var expandedClasses = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+            Roots = ReadFields(hierarchy.SelectMany(x => x.GetMembers().OfType<IFieldSymbol>()), "", report,
+                expandedClasses, out _);
             AssignBits(Roots);
             var usedReaderNames = new HashSet<string>(hierarchy.SelectMany(x => x.GetMembers()).Select(x => x.Name),
                 StringComparer.Ordinal);
@@ -198,16 +203,52 @@ namespace FatLarva.LiveConfig.Generator
 
         internal static string LogicalName(IFieldSymbol field)
         {
-            var name = (field.AssociatedSymbol?.Name ?? field.Name).TrimStart('_');
+            var name = (AutoProperty(field)?.Name ?? field.Name).TrimStart('_');
             return name.Length == 0 ? field.Name : char.ToUpperInvariant(name[0]) + name.Substring(1);
+        }
+
+        internal static IPropertySymbol AutoProperty(IFieldSymbol field)
+        {
+            if (field.AssociatedSymbol is IPropertySymbol property)
+            {
+                return property;
+            }
+
+            // Metadata has no association between an auto-property and its compiler-generated field.
+            const string suffix = ">k__BackingField";
+            var name = field.MetadataName;
+            if (!name.StartsWith("<", StringComparison.Ordinal) || !name.EndsWith(suffix, StringComparison.Ordinal) ||
+                field.OriginalDefinition.MetadataToken == 0 ||
+                !HasAttribute(field, "System.Runtime.CompilerServices.CompilerGeneratedAttribute"))
+            {
+                return null;
+            }
+
+            var propertyName = name.Substring(1, name.Length - 1 - suffix.Length);
+            return field.ContainingType.GetMembers(propertyName).OfType<IPropertySymbol>().FirstOrDefault(candidate =>
+                !candidate.IsIndexer && !candidate.IsStatic && SymbolEqualityComparer.Default.Equals(candidate.Type, field.Type));
         }
 
         internal static bool IsSerializedField(IFieldSymbol field)
         {
-            return !field.IsStatic && !field.IsReadOnly && !HasAttribute(field, "System.NonSerializedAttribute")
+            return !field.IsStatic && !field.IsReadOnly && !IsNonSerialized(field)
                    && ((field.DeclaredAccessibility == Accessibility.Public && !field.IsImplicitlyDeclared)
                        || HasAttribute(field, "UnityEngine.SerializeField")
                        || HasAttribute(field, "UnityEngine.SerializeReference"));
+        }
+
+        private static bool IsNonSerialized(IFieldSymbol field)
+        {
+            var token = field.OriginalDefinition.MetadataToken;
+            if (token != 0 && field.ContainingModule.GetMetadata() is ModuleMetadata module)
+            {
+                // NonSerialized is stored as a field flag rather than a custom attribute in a DLL.
+                var handle = (FieldDefinitionHandle)MetadataTokens.EntityHandle(token);
+                var definition = module.GetMetadataReader().GetFieldDefinition(handle);
+                return (definition.Attributes & FieldAttributes.NotSerialized) != 0;
+            }
+
+            return HasAttribute(field, "System.NonSerializedAttribute");
         }
 
         private static bool DerivesFrom(INamedTypeSymbol type, INamedTypeSymbol expected)
@@ -237,8 +278,24 @@ namespace FatLarva.LiveConfig.Generator
         private static bool IsUserStruct(ITypeSymbol type)
         {
             return type is INamedTypeSymbol named && named.TypeKind == TypeKind.Struct && named.Arity == 0
-                   && !named.IsRefLikeType && HasAttribute(named, "System.SerializableAttribute")
+                   && !named.IsRefLikeType && IsCustomSerializableType(named)
                    && !UnityValueTypes.Contains(named.ToDisplayString()) && !IsValueLeaf(named);
+        }
+
+        private static bool IsInlineClass(ITypeSymbol type)
+        {
+            return type is INamedTypeSymbol named && named.TypeKind == TypeKind.Class && !named.IsAbstract &&
+                   IsCustomSerializableType(named) && !IsUnityObject(named) && !IsCollectionType(named);
+        }
+
+        private static IEnumerable<INamedTypeSymbol> InlineClassHierarchy(INamedTypeSymbol type)
+        {
+            for (var current = type;
+                 current != null && current.SpecialType != SpecialType.System_Object;
+                 current = current.BaseType)
+            {
+                yield return current;
+            }
         }
 
         private static bool IsValueLeaf(ITypeSymbol type)
@@ -289,9 +346,14 @@ namespace FatLarva.LiveConfig.Generator
                     return true;
             }
 
+            return IsCustomSerializableType(named);
+        }
+
+        private static bool IsCustomSerializableType(INamedTypeSymbol type)
+        {
             // CLR serializability alone would also admit framework types such as DateTime and collections.
-            var ns = named.ContainingNamespace.ToDisplayString();
-            return named.IsSerializable && ns != "System" && !ns.StartsWith("System.", StringComparison.Ordinal);
+            var ns = type.ContainingNamespace.ToDisplayString();
+            return type.IsSerializable && ns != "System" && !ns.StartsWith("System.", StringComparison.Ordinal);
         }
 
         private static bool IsManagedReferenceField(ITypeSymbol type)
@@ -317,6 +379,11 @@ namespace FatLarva.LiveConfig.Generator
                 return false;
             }
 
+            return !IsCollectionType(type);
+        }
+
+        private static bool IsCollectionType(ITypeSymbol type)
+        {
             for (var current = type as INamedTypeSymbol; current != null; current = current.BaseType)
             {
                 switch (current.OriginalDefinition.ToDisplayString())
@@ -328,22 +395,26 @@ namespace FatLarva.LiveConfig.Generator
                     case "System.Collections.Generic.HashSet<T>":
                     case "System.Collections.Generic.Queue<T>":
                     case "System.Collections.Generic.Stack<T>":
-                        return false;
+                        return true;
                 }
             }
 
-            return true;
+            return false;
         }
 
         private List<ConfigNode> ReadFields(
             IEnumerable<IFieldSymbol> fields,
             string prefix,
             Action<Diagnostic> report,
-            bool canReadOwner = true
+            HashSet<INamedTypeSymbol> expandedClasses,
+            out bool hasSkippedFields,
+            bool canReadOwner = true,
+            bool exposeFields = true
         )
         {
             var nodes = new List<ConfigNode>();
             var names = new HashSet<string>(StringComparer.Ordinal);
+            hasSkippedFields = false;
             foreach (var field in fields.OrderBy(x => LogicalName(x), StringComparer.Ordinal))
             {
                 var tracksChildren = HasAttribute(field, ChildrenAttribute);
@@ -363,12 +434,14 @@ namespace FatLarva.LiveConfig.Generator
 
                 var isStruct = IsUserStruct(field.Type);
                 var isManagedReference = HasAttribute(field, "UnityEngine.SerializeReference");
+                var isInlineClass = !isManagedReference && IsInlineClass(field.Type);
                 if (isManagedReference && (tracksChildren || !IsManagedReferenceField(field.Type)))
                 {
                     report(Diagnostic.Create(tracksChildren ? InvalidBranch : UnsupportedField, location, path,
                         tracksChildren
                             ? "[SerializeReference] is tracked as one field and cannot use [TrackChildren]."
                             : "[SerializeReference] requires a managed class or interface, or a one-dimensional array or List of them."));
+                    hasSkippedFields = true;
                     continue;
                 }
 
@@ -383,6 +456,7 @@ namespace FatLarva.LiveConfig.Generator
                     {
                         report(Diagnostic.Create(InvalidBranch, location, path,
                             "An array is tracked as one field and cannot use [TrackChildren]."));
+                        hasSkippedFields = true;
                         continue;
                     }
 
@@ -391,22 +465,25 @@ namespace FatLarva.LiveConfig.Generator
                     {
                         report(Diagnostic.Create(UnsupportedField, location, path,
                             $"'{field.Type.ToDisplayString()}' requires a one-dimensional array of Unity-serializable elements."));
+                        hasSkippedFields = true;
                         continue;
                     }
 
                     snapshotKind = isValueArray ? SnapshotKind.ValueArray : SnapshotKind.SerializedProperty;
                 }
-                else if (!isStruct && !IsValueLeaf(field.Type))
+                else if (!isStruct && !isInlineClass && !IsValueLeaf(field.Type))
                 {
                     report(Diagnostic.Create(tracksChildren ? InvalidBranch : UnsupportedField, location, path,
                         $"'{field.Type.ToDisplayString()}' is unsupported. Use serialized values or Unity object references."));
+                    hasSkippedFields = true;
                     continue;
                 }
 
-                if (tracksChildren && !isStruct)
+                if (tracksChildren && !isStruct && !isInlineClass)
                 {
                     report(Diagnostic.Create(InvalidBranch, location, path,
-                        "[TrackChildren] requires a custom [Serializable] struct."));
+                        "[TrackChildren] requires a custom [Serializable] struct or inline class."));
+                    hasSkippedFields = true;
                     continue;
                 }
 
@@ -414,6 +491,7 @@ namespace FatLarva.LiveConfig.Generator
                 {
                     report(Diagnostic.Create(InvalidBranch, location, path,
                         "multiple serialized fields resolve to this name."));
+                    hasSkippedFields = true;
                     continue;
                 }
 
@@ -425,17 +503,62 @@ namespace FatLarva.LiveConfig.Generator
                     snapshotKind = SnapshotKind.SerializedProperty;
                 }
 
-                var children = !isManagedReference && isStruct
-                    ? ReadFields(field.Type.GetMembers().OfType<IFieldSymbol>(), path + ".", report, canReadField)
-                    : null;
+                List<ConfigNode> children = null;
+                if (isStruct && !isManagedReference)
+                {
+                    children = ReadFields(field.Type.GetMembers().OfType<IFieldSymbol>(), path + ".", report,
+                        expandedClasses, out var skipped, canReadField, exposeFields && tracksChildren);
+                    hasSkippedFields |= skipped || field.Type.DeclaringSyntaxReferences.IsEmpty;
+                }
+                else if (isInlineClass)
+                {
+                    var classType = (INamedTypeSymbol)field.Type;
+                    var expand = exposeFields && tracksChildren;
+                    var hierarchy = InlineClassHierarchy(classType).ToArray();
+                    // Reference assemblies can strip private members. Keep a serialized snapshot for external layouts.
+                    var completeLayout = canReadField && hierarchy.All(type => !type.DeclaringSyntaxReferences.IsEmpty);
+                    if ((expand || completeLayout) && expandedClasses.Add(classType.OriginalDefinition))
+                    {
+                        // In atomic mode an unsupported member selects a serialized snapshot for the whole class.
+                        // Member diagnostics and child IDs are relevant only when the path is exposed.
+                        children = ReadFields(hierarchy.SelectMany(type => type.GetMembers().OfType<IFieldSymbol>()),
+                            path + ".", expand
+                                ? report
+                                : _ =>
+                                {
+                                }, expandedClasses, out var skipped, canReadField, expand);
+                        expandedClasses.Remove(classType.OriginalDefinition);
+                        completeLayout &= !skipped && children.Count != 0;
+                    }
+                    else if (expand)
+                    {
+                        report(Diagnostic.Create(InvalidBranch, location, path,
+                            "recursive [TrackChildren] expansion. Remove [TrackChildren] from the recursive field."));
+                        continue;
+                    }
+
+                    if (!completeLayout || children == null)
+                    {
+                        snapshotKind = SnapshotKind.SerializedProperty;
+                        if (!expand)
+                        {
+                            children = null;
+                        }
+                    }
+                }
+
                 if (children != null && children.Count == 0)
                 {
                     report(Diagnostic.Create(tracksChildren ? InvalidBranch : UnsupportedField, location, path,
-                        "the struct has no supported serialized fields."));
+                        isInlineClass
+                            ? "no supported serialized child fields are visible. Remove [TrackChildren] to track the class as one field."
+                            : "the struct has no supported serialized fields."));
+                    hasSkippedFields = true;
                     continue;
                 }
 
-                nodes.Add(new ConfigNode(field, name, path, children, tracksChildren, snapshotKind, canReadField));
+                nodes.Add(new ConfigNode(field, name, path, children, tracksChildren && exposeFields, snapshotKind,
+                    canReadField));
             }
 
             return nodes;

@@ -11,7 +11,7 @@ Tune serialized settings in the Inspector and expose read-only getters to gamepl
 - Poll the current frame with `Live.HasChanges`, `HasChanged`, `Changes`, and `GetChanges()`.
 - Subscribe to a whole config, one field, a nested branch, or a group of fields.
 - Bind consumer fields and methods with `[TrackChange]`, including consumers that use several configs.
-- Choose atomic structs or expose nested field IDs with `[TrackChildren]`.
+- Track inline `[Serializable]` classes and structs as whole fields, or expose their child IDs with `[TrackChildren]`.
 - Track a serialized array such as `float[]` as a single field. Editing an element, resizing the array, or changing its order sets the same field flag.
 - Track `[SerializeReference]` objects, lists, and arrays as atomic fields, including edits inside their serialized graphs.
 - Initialize tracking from config `OnEnable` and check custom lifecycle hooks with analyzers.

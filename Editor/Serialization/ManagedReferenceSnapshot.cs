@@ -143,6 +143,11 @@ namespace FatLarva.LiveConfig
 
         public static ManagedReferenceSnapshot Capture(SerializedObject source, string path)
         {
+            return Capture(source, path, false);
+        }
+
+        public static ManagedReferenceSnapshot Capture(SerializedObject source, string path, bool allowMissing)
+        {
             if (source == null)
             {
                 throw new ArgumentNullException(nameof(source));
@@ -151,6 +156,11 @@ namespace FatLarva.LiveConfig
             using var property = source.FindProperty(path);
             if (property == null)
             {
+                if (allowMissing)
+                {
+                    return null;
+                }
+
                 throw new InvalidOperationException($"LiveConfig could not find serialized property '{path}'.");
             }
 

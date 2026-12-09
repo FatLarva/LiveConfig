@@ -17,6 +17,7 @@ namespace FatLarva.LiveConfig.Generator
         {
             var expression = new StringBuilder();
             ITypeSymbol current = config;
+            var hasNullableReceiver = false;
             foreach (var segment in path.Split('.'))
             {
                 var member = FindReadableMember(compilation, consumer, current as INamedTypeSymbol, segment);
@@ -26,8 +27,19 @@ namespace FatLarva.LiveConfig.Generator
                     return false;
                 }
 
+                if (expression.Length != 0 && current.IsReferenceType)
+                {
+                    expression.Append('?');
+                    hasNullableReceiver = true;
+                }
+
                 expression.Append('.').Append(EmitterHelpers.Id(member.Name));
                 current = member is IPropertySymbol property ? property.Type : ((IFieldSymbol)member).Type;
+            }
+
+            if (hasNullableReceiver && current.IsValueType)
+            {
+                expression.Append(" ?? default");
             }
 
             suffix = expression.ToString();
@@ -35,7 +47,10 @@ namespace FatLarva.LiveConfig.Generator
         }
 
         private static ISymbol FindReadableMember(
-            Compilation compilation, INamedTypeSymbol consumer, INamedTypeSymbol owner, string name
+            Compilation compilation,
+            INamedTypeSymbol consumer,
+            INamedTypeSymbol owner,
+            string name
         )
         {
             if (owner == null)
@@ -44,8 +59,15 @@ namespace FatLarva.LiveConfig.Generator
             }
 
             var field = FindSerializedField(owner, name);
-            var propertyName = (field?.AssociatedSymbol as IPropertySymbol)?.Name ?? name;
-            for (var type = owner; type != null; type = type.BaseType)
+            var autoProperty = field == null ? null : ConfigSchema.AutoProperty(field);
+            if (field != null && (IsHidden(owner, field) ||
+                                  (autoProperty != null && IsHidden(owner, autoProperty))))
+            {
+                return null;
+            }
+
+            var propertyName = autoProperty?.Name ?? name;
+            for (var type = field?.ContainingType ?? owner; type != null; type = type.BaseType)
             {
                 var property = type.GetMembers(propertyName).OfType<IPropertySymbol>().FirstOrDefault();
                 if (property != null && !property.IsStatic && !property.IsIndexer && property.GetMethod != null &&
@@ -57,7 +79,7 @@ namespace FatLarva.LiveConfig.Generator
                 }
             }
 
-            if (field != null && field.CanBeReferencedByName && !IsHidden(owner, field) &&
+            if (field != null && field.CanBeReferencedByName &&
                 compilation.IsSymbolAccessibleWithin(field, consumer, owner))
             {
                 return field;
@@ -84,8 +106,9 @@ namespace FatLarva.LiveConfig.Generator
 
         private static bool IsHidden(INamedTypeSymbol owner, ISymbol member)
         {
-            for (var type = owner; !SymbolEqualityComparer.Default.Equals(type, member.ContainingType);
-                type = type.BaseType)
+            for (var type = owner;
+                 !SymbolEqualityComparer.Default.Equals(type, member.ContainingType);
+                 type = type.BaseType)
             {
                 if (type.GetMembers(member.Name).Length != 0)
                 {

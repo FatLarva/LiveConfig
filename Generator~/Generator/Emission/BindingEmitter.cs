@@ -21,7 +21,7 @@ namespace FatLarva.LiveConfig.Generator
         private static readonly DiagnosticDescriptor InvalidType = new DiagnosticDescriptor(
             "LCFG105", "TrackChange type mismatch", "{0}", "LiveConfig", DiagnosticSeverity.Error, true);
 
-        public static void Emit(GeneratorExecutionContext context, INamedTypeSymbol consumer)
+        public static void Emit(GeneratorExecutionContext context, Compilation compilation, INamedTypeSymbol consumer)
         {
             var consumerLocation = consumer.Locations.FirstOrDefault();
             if (!EmitterHelpers.IsSupportedPartial(consumer))
@@ -52,7 +52,7 @@ namespace FatLarva.LiveConfig.Generator
                     continue;
                 }
 
-                if (!TryAddBinding(context, consumer, member, attributes, schemas, sources))
+                if (!TryAddBinding(context, compilation, consumer, member, attributes, schemas, sources))
                 {
                     isValid = false;
                 }
@@ -69,6 +69,7 @@ namespace FatLarva.LiveConfig.Generator
 
         private static bool TryAddBinding(
             GeneratorExecutionContext context,
+            Compilation compilation,
             INamedTypeSymbol consumer,
             ISymbol member,
             AttributeData[] attributes,
@@ -95,7 +96,7 @@ namespace FatLarva.LiveConfig.Generator
 
             var sourceName = attribute.ConstructorArguments[0].Value as string;
             var path = attribute.ConstructorArguments[1].Value as string;
-            var source = FindConfigSource(context.Compilation, consumer, sourceName);
+            var source = FindConfigSource(compilation, consumer, sourceName);
             if (source == null)
             {
                 Report(context, InvalidSource, location,
@@ -103,11 +104,11 @@ namespace FatLarva.LiveConfig.Generator
                 return false;
             }
 
-            if (!TryFindPath(context.Compilation, source, path, schemas, out var valueType, out var bit, out var readerName))
+            if (!TryFindPath(compilation, source, path, schemas, out var valueType, out var bit, out var readerName))
             {
                 Report(context, InvalidPath, location,
                     $"'{path}' is not a tracked serialized field path on '{source.ToDisplayString()}'. " +
-                    "Mark a serialized struct field with [TrackChildren] to use its child paths.");
+                    "Mark the containing inline class or struct field with [TrackChildren] to use its child paths.");
                 return false;
             }
 
@@ -119,7 +120,7 @@ namespace FatLarva.LiveConfig.Generator
                 return false;
             }
 
-            if (!ConfigReadAccess.TryGetPath(context.Compilation, consumer, source, path, valueType,
+            if (!ConfigReadAccess.TryGetPath(compilation, consumer, source, path, valueType,
                     out var readSuffix))
             {
                 if (readerName == null)

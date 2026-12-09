@@ -18,12 +18,14 @@ namespace FatLarva.LiveConfig.Generator
         public void Execute(GeneratorExecutionContext context)
         {
             if (!(context.SyntaxReceiver is Candidates candidates) ||
-                context.Compilation.GetTypeByMetadataName(ConfigSchema.ConfigAttribute) == null)
+                !(context.Compilation is CSharpCompilation original) ||
+                original.GetTypeByMetadataName(ConfigSchema.ConfigAttribute) == null)
             {
                 return;
             }
 
             var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+            CSharpCompilation compilation = null;
             foreach (var declaration in candidates.Types)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
@@ -33,25 +35,42 @@ namespace FatLarva.LiveConfig.Generator
                     continue;
                 }
 
-                var semanticModel = context.Compilation.GetSemanticModel(declaration.SyntaxTree);
+                var semanticModel = original.GetSemanticModel(declaration.SyntaxTree);
                 if (!(semanticModel.GetDeclaredSymbol(declaration, context.CancellationToken) is INamedTypeSymbol type) ||
                     !seen.Add(type))
                 {
                     continue;
                 }
 
-                if (ConfigSchema.HasAttribute(type, ConfigSchema.ConfigAttribute))
+                var isConfig = ConfigSchema.HasAttribute(type, ConfigSchema.ConfigAttribute);
+                var isConsumer = type.GetMembers().Any(member =>
+                    ConfigSchema.HasAttribute(member, ConfigSchema.BindingAttribute));
+                if (!isConfig && !isConsumer)
                 {
-                    var schema = ConfigSchema.Build(context.Compilation, type, context.ReportDiagnostic);
+                    continue;
+                }
+
+                // Unity serializes private fields from referenced asmdefs. Use one symbol model for the
+                // schema, access checks and bindings, and create it only for assemblies that use LiveConfig.
+                compilation ??= original.WithOptions(original.Options.WithMetadataImportOptions(MetadataImportOptions.All));
+                if (compilation != original)
+                {
+                    type = (INamedTypeSymbol)compilation.GetSemanticModel(declaration.SyntaxTree)
+                        .GetDeclaredSymbol(declaration, context.CancellationToken);
+                }
+
+                if (isConfig)
+                {
+                    var schema = ConfigSchema.Build(compilation, type, context.ReportDiagnostic);
                     if (schema != null)
                     {
-                        ConfigEmitter.Emit(context, schema);
+                        ConfigEmitter.Emit(context, compilation, schema);
                     }
                 }
 
-                if (type.GetMembers().Any(member => ConfigSchema.HasAttribute(member, ConfigSchema.BindingAttribute)))
+                if (isConsumer)
                 {
-                    BindingEmitter.Emit(context, type);
+                    BindingEmitter.Emit(context, compilation, type);
                 }
             }
         }
