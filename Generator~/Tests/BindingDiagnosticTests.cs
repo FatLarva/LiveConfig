@@ -10,7 +10,7 @@ using NUnit.Framework;
 namespace FatLarva.LiveConfig.Tests
 {
     [TestFixture]
-    public sealed class BindingDiagnosticTests
+    public sealed partial class BindingDiagnosticTests
     {
         // The metadata fixture exposes the path readers used by already-built config assemblies.
         private const string Config = """
@@ -34,6 +34,10 @@ namespace FatLarva.LiveConfig.Tests
                 public List<float> Delays;
                 [SerializeReference] public AimSettings Pattern;
             #if PUBLISHED_CONFIG
+                public enum Field
+                {
+                    [LiveConfigPath("Hidden", 6)] Hidden
+                }
                 public Api Live => null;
                 public sealed class Api
                 {
@@ -96,13 +100,22 @@ namespace FatLarva.LiveConfig.Tests
 
         private static string GetDiagnostic(bool referenced, string path, string target, string id)
         {
+            var member = $"[TrackChange(nameof(_config), \"{path}\")] private {target} _value;";
+            var diagnostics = GetBindingDiagnostics(referenced, member);
+            Assert.That(diagnostics.Select(d => d.Id), Is.EqualTo(new[] { id }),
+                string.Join("\n", diagnostics.Select(d => d.ToString())));
+            return diagnostics.Single().GetMessage();
+        }
+
+        private static Diagnostic[] GetBindingDiagnostics(bool referenced, string member)
+        {
             var consumer = $$"""
                 using FatLarva.LiveConfig;
                 using System.Collections.Generic;
                 public sealed partial class Consumer
                 {
                     private Config _config;
-                    [TrackChange(nameof(_config), "{{path}}")] private {{target}} _value;
+                    {{member}}
                 }
                 """;
             var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary);
@@ -125,9 +138,7 @@ namespace FatLarva.LiveConfig.Tests
 
             Assert.That(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error), Is.Empty);
             GeneratorDriver driver = CSharpGeneratorDriver.Create(new[] { new LiveConfigGenerator() }, parseOptions: Editor);
-            var diagnostics = driver.RunGenerators(compilation).GetRunResult().Diagnostics;
-            Assert.That(diagnostics.Select(d => d.Id), Is.EqualTo(new[] { id }), string.Join("\n", diagnostics));
-            return diagnostics.Single().GetMessage();
+            return driver.RunGenerators(compilation).GetRunResult().Diagnostics.ToArray();
         }
     }
 }

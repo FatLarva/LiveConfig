@@ -22,17 +22,29 @@ namespace FatLarva.LiveConfig
             ConfigThread.RequireMainThread();
             for (var index = 0; index < stream.length; index++)
             {
-                if (stream.GetEventType(index) != ObjectChangeKind.ChangeAssetObjectProperties)
+                switch (stream.GetEventType(index))
                 {
-                    continue;
-                }
+                    case ObjectChangeKind.ChangeAssetObjectProperties:
+                        stream.GetChangeAssetObjectPropertiesEvent(index, out var asset);
+                        ConfigBindingWatcher.Queue(asset.entityId);
+                        if (EditorUtility.EntityIdToObject(asset.entityId) is ScriptableObject owner && owner != null)
+                        {
+                            ConfigUpdates.RequestDiff(owner);
+                        }
 
-                stream.GetChangeAssetObjectPropertiesEvent(index, out var change);
-                if (EditorUtility.EntityIdToObject(change.entityId) is ScriptableObject owner && owner != null)
-                {
-                    // Only queue the reported owner. The dispatcher resolves its existing trackers;
-                    // this notification never initializes a facade or invokes a consumer directly.
-                    ConfigUpdates.RequestDiff(owner);
+                        break;
+                    case ObjectChangeKind.ChangeGameObjectOrComponentProperties:
+                        stream.GetChangeGameObjectOrComponentPropertiesEvent(index, out var component);
+                        ConfigBindingWatcher.Queue(component.entityId);
+                        break;
+                    case ObjectChangeKind.UpdatePrefabInstances:
+                        stream.GetUpdatePrefabInstancesEvent(index, out var prefabs);
+                        foreach (var id in prefabs.entityIds)
+                        {
+                            ConfigBindingWatcher.QueuePrefabInstance(id);
+                        }
+
+                        break;
                 }
             }
         }

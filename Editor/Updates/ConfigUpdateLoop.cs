@@ -115,9 +115,12 @@ namespace FatLarva.LiveConfig
             if (EditorApplication.timeSinceStartup >= _nextSweep)
             {
                 ConfigTrackerRegistry.Sweep();
+                ConfigBindingWatcher.Sweep();
                 _nextSweep = EditorApplication.timeSinceStartup + SweepInterval;
             }
 
+            // A change to the consumer's Inspector can switch assets in the same batch as a config edit.
+            ConfigBindingWatcher.RefreshPending();
             ConfigChangeDispatcher.DispatchPending();
         }
 

@@ -6,7 +6,7 @@ using Microsoft.CodeAnalysis;
 
 namespace FatLarva.LiveConfig.Generator
 {
-    internal static class BindingEmitter
+    internal static partial class BindingEmitter
     {
         private const string PathAttributeName = "FatLarva.LiveConfig.LiveConfigPathAttribute";
 
@@ -63,7 +63,9 @@ namespace FatLarva.LiveConfig.Generator
                 var ns = consumer.ContainingNamespace;
                 var typeName = ns.IsGlobalNamespace ? consumer.MetadataName : $"{ns.ToDisplayString()}.{consumer.MetadataName}";
                 var hintName = typeName + ".LiveConfig.Bindings.g.cs";
-                context.AddSource(hintName, EmitterHelpers.Wrap(consumer, WriteBindingMethod(sources.Values)));
+                context.AddSource(hintName,
+                    EmitterHelpers.Wrap(consumer,
+                        WriteBindingMethod(sources.Values.ToArray(), ConfigSchema.IsUnityObject(consumer))));
             }
         }
 
@@ -80,22 +82,22 @@ namespace FatLarva.LiveConfig.Generator
             var attribute = attributes[0];
             var location = attribute.ApplicationSyntaxReference?.GetSyntax(context.CancellationToken).GetLocation()
                            ?? member.Locations.FirstOrDefault();
-            var targetType = GetTargetType(member);
-            if (attributes.Length != 1 || targetType == null)
+            if (attributes.Length != 1 || !TryGetTargetType(member, out var targetType))
             {
                 Report(context, InvalidTarget, location,
                     $"'{member.Name}' must be a writable instance field or a non-generic instance void method " +
-                    "with one by-value parameter and a single TrackChange attribute.");
+                    "with zero or one by-value parameter and a single TrackChange attribute.");
                 return false;
             }
 
-            if (attribute.ConstructorArguments.Length != 2)
+            var arguments = attribute.ConstructorArguments;
+            if (arguments.Length < 2 || arguments.Length > 3)
             {
                 return false;
             }
 
-            var sourceName = attribute.ConstructorArguments[0].Value as string;
-            var path = attribute.ConstructorArguments[1].Value as string;
+            var sourceName = arguments[0].Value as string;
+            var path = arguments[1].Value as string;
             var source = FindConfigSource(compilation, consumer, sourceName);
             if (source == null)
             {
@@ -104,13 +106,59 @@ namespace FatLarva.LiveConfig.Generator
                 return false;
             }
 
+            if (!sources.TryGetValue(sourceName, out var bindingSource))
+            {
+                bindingSource = new BindingSource(sourceName, EmitterHelpers.Id(sourceName + "Source"), source);
+                sources.Add(sourceName, bindingSource);
+            }
+
+            if (arguments.Length == 3 && (arguments[2].Kind != TypedConstantKind.Array || arguments[2].IsNull))
+            {
+                Report(context, InvalidPath, location,
+                    $"'{member.Name}' requires a non-null list of additional paths.");
+                return false;
+            }
+
+            if (targetType != null && arguments.Length == 3 && arguments[2].Values.Length != 0)
+            {
+                Report(context, InvalidTarget, location,
+                    $"'{member.Name}' binds multiple paths. Use a parameterless instance void method to handle them together.");
+                return false;
+            }
+
             if (!TryFindPath(compilation, source, path, schemas, out var valueType, out var bit, out var readerName))
             {
-                var useMetadata = !SymbolEqualityComparer.Default.Equals(source.ContainingAssembly, compilation.Assembly);
-                var paths = useMetadata
-                    ? ExportedPaths(source).Select(export => export.Path)
-                    : schemas.TryGetValue(source, out var schema) ? schema?.Paths : null;
-                Report(context, InvalidPath, location, BindingPathDiagnostic.Describe(source, path, paths, useMetadata));
+                ReportUnknownPath(context, compilation, source, path, schemas, location);
+                return false;
+            }
+
+            if (targetType == null)
+            {
+                var bits = new HashSet<int> { bit };
+                if (arguments.Length == 3)
+                {
+                    foreach (var argument in arguments[2].Values)
+                    {
+                        var additionalPath = argument.Value as string;
+                        if (!TryFindPath(compilation, source, additionalPath, schemas, out _, out var additionalBit,
+                                out _))
+                        {
+                            ReportUnknownPath(context, compilation, source, additionalPath, schemas, location);
+                            return false;
+                        }
+
+                        bits.Add(additionalBit);
+                    }
+                }
+
+                bindingSource.ParameterlessMethods.Add((member.Name, bits.OrderBy(value => value).ToArray()));
+                return true;
+            }
+
+            if (valueType == null)
+            {
+                Report(context, InvalidPath, location,
+                    $"'{path}' can be tracked, but its generated reader would require an inaccessible type.");
                 return false;
             }
 
@@ -136,12 +184,6 @@ namespace FatLarva.LiveConfig.Generator
                 readType = valueType;
             }
 
-            if (!sources.TryGetValue(sourceName, out var bindingSource))
-            {
-                bindingSource = new BindingSource(sourceName, EmitterHelpers.Id(sourceName + "Source"));
-                sources.Add(sourceName, bindingSource);
-            }
-
             // An exact binding can require the original collection even if another target uses a read-only getter.
             // That original value can also supply every compatible interface target on the same bit.
             if (!bindingSource.Reads.ContainsKey(bit) || SymbolEqualityComparer.Default.Equals(readType, valueType))
@@ -162,21 +204,49 @@ namespace FatLarva.LiveConfig.Generator
             return true;
         }
 
-        private static ITypeSymbol GetTargetType(ISymbol member)
+        private static void ReportUnknownPath(
+            GeneratorExecutionContext context,
+            Compilation compilation,
+            INamedTypeSymbol source,
+            string path,
+            Dictionary<INamedTypeSymbol, ConfigSchema> schemas,
+            Location location
+        )
         {
+            var useMetadata = !SymbolEqualityComparer.Default.Equals(source.ContainingAssembly, compilation.Assembly);
+            var paths = useMetadata
+                ? ExportedPaths(source).Select(export => export.Path)
+                : schemas.TryGetValue(source, out var schema)
+                    ? schema?.Paths
+                    : null;
+            Report(context, InvalidPath, location, BindingPathDiagnostic.Describe(source, path, paths, useMetadata));
+        }
+
+        private static bool TryGetTargetType(ISymbol member, out ITypeSymbol type)
+        {
+            type = null;
             if (member is IFieldSymbol field && !field.IsStatic && !field.IsReadOnly && !field.IsFixedSizeBuffer)
             {
-                return field.Type;
+                type = field.Type;
+                return true;
             }
 
             if (member is IMethodSymbol method && method.MethodKind == MethodKind.Ordinary &&
-                !method.IsStatic && method.Arity == 0 && method.ReturnsVoid &&
-                method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.None)
+                !method.IsStatic && method.Arity == 0 && method.ReturnsVoid)
             {
-                return method.Parameters[0].Type;
+                if (method.Parameters.Length == 0)
+                {
+                    return true;
+                }
+
+                if (method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.None)
+                {
+                    type = method.Parameters[0].Type;
+                    return true;
+                }
             }
 
-            return null;
+            return false;
         }
 
         private static INamedTypeSymbol FindConfigSource(Compilation compilation, INamedTypeSymbol consumer, string name)
@@ -278,9 +348,9 @@ namespace FatLarva.LiveConfig.Generator
             {
                 if (entry.Path == path)
                 {
-                    valueType = entry.Method.ReturnType;
+                    valueType = entry.Method?.ReturnType;
                     bit = entry.Bit;
-                    readerName = entry.Method.Name;
+                    readerName = entry.Method?.Name;
                     return true;
                 }
             }
@@ -297,7 +367,10 @@ namespace FatLarva.LiveConfig.Generator
                 yield break;
             }
 
-            foreach (var member in liveApi.GetMembers().OfType<IMethodSymbol>())
+            var pathFields = config.GetTypeMembers().Where(type => type.TypeKind == TypeKind.Enum)
+                .SelectMany(type => type.GetMembers().OfType<IFieldSymbol>());
+            // Prefer a reader when the referenced assembly includes both it and the enum metadata.
+            foreach (var member in liveApi.GetMembers().OfType<IMethodSymbol>().Concat<ISymbol>(pathFields))
             {
                 foreach (var attribute in member.GetAttributes())
                 {
@@ -305,93 +378,50 @@ namespace FatLarva.LiveConfig.Generator
                         attribute.ConstructorArguments[0].Value is string path &&
                         attribute.ConstructorArguments[1].Value is int bit)
                     {
-                        yield return (path, bit, member);
+                        yield return (path, bit, member as IMethodSymbol);
                     }
                 }
             }
         }
 
-        private static string WriteBindingMethod(IEnumerable<BindingSource> sources)
+        private static void WriteSubscriptions(StringBuilder source, BindingSource binding)
         {
-            var source = new StringBuilder();
-            source.AppendLine("private global::System.IDisposable _liveConfigSubscriptions;");
-            source.AppendLine();
-            source.AppendLine("private void SetupLiveConfig()");
-            source.AppendLine("{");
-            source.AppendLine("    DisposeLiveConfig();");
-            source.AppendLine("    _liveConfigSubscriptions = CreateLiveConfigSubscriptions();");
-            source.AppendLine("}");
-            source.AppendLine();
-            source.AppendLine("private void DisposeLiveConfig()");
-            source.AppendLine("{");
-            source.AppendLine("    _liveConfigSubscriptions?.Dispose();");
-            source.AppendLine("    _liveConfigSubscriptions = null;");
-            source.AppendLine("}");
-            source.AppendLine();
-            source.AppendLine("private global::System.IDisposable CreateLiveConfigSubscriptions()");
-            source.AppendLine("{");
-            foreach (var binding in sources)
-            {
-                source.AppendLine($"    var {binding.LocalName} = this.{EmitterHelpers.Id(binding.MemberName)};");
-                source.AppendLine($"    if ((global::UnityEngine.Object){binding.LocalName} == null)");
-                source.AppendLine("    {");
-                source.AppendLine("        throw new global::System.InvalidOperationException(" +
-                                  $"\"Assign '{binding.MemberName}' before calling SetupLiveConfig().\");");
-                source.AppendLine("    }");
-            }
-
-            source.AppendLine();
-            foreach (var binding in sources)
-            {
-                foreach (var field in binding.Fields)
-                {
-                    source.AppendLine($"    {AssignField(binding, field)}");
-                }
-
-                foreach (var method in binding.MethodValues())
-                {
-                    source.AppendLine(
-                        $"    {EmitterHelpers.TypeName(binding.Reads[method.Bit].Type)} {MethodValue(binding, method)} = default;");
-                }
-            }
-
-            source.AppendLine("    var subscriptions = new global::FatLarva.LiveConfig.DisposableGroup();");
-            source.AppendLine("    try");
-            source.AppendLine("    {");
-            foreach (var binding in sources)
+            if (binding.Fields.Count != 0 || binding.Methods.Count != 0)
             {
                 WriteSubscriptionStart(source, binding);
                 WriteValueUpdates(source, binding);
                 WriteSubscriptionEnd(source, true);
-                if (binding.Methods.Count != 0)
-                {
-                    WriteSubscriptionStart(source, binding);
-                    foreach (var method in binding.Methods)
-                    {
-                        var argument = MethodValue(binding, method);
-                        if (!SymbolEqualityComparer.Default.Equals(binding.Reads[method.Bit].Type, method.Type))
-                        {
-                            // Select the annotated overload even when a concrete-collection overload also exists.
-                            argument = $"({EmitterHelpers.TypeName(method.Type)}){argument}";
-                        }
-
-                        WriteChangeCheck(source, binding, method.Bit,
-                            $"this.{EmitterHelpers.Id(method.MemberName)}({argument});");
-                    }
-
-                    WriteSubscriptionEnd(source, false);
-                }
             }
 
-            source.AppendLine("        return subscriptions;");
-            source.AppendLine("    }");
-            source.AppendLine("    catch");
-            source.AppendLine("    {");
-            source.AppendLine("        subscriptions.Dispose();");
-            source.AppendLine("        throw;");
-            source.AppendLine("    }");
-            source.AppendLine("}");
-            return source.ToString();
+            if (binding.Methods.Count == 0 && binding.ParameterlessMethods.Count == 0)
+            {
+                return;
+            }
+
+            WriteSubscriptionStart(source, binding);
+            foreach (var method in binding.Methods)
+            {
+                var argument = MethodValue(binding, method);
+                if (!SymbolEqualityComparer.Default.Equals(binding.Reads[method.Bit].Type, method.Type))
+                {
+                    // Select the annotated overload even when a concrete-collection overload also exists.
+                    argument = $"({EmitterHelpers.TypeName(method.Type)}){argument}";
+                }
+
+                WriteChangeCheck(source, binding, method.Bit,
+                    $"this.{EmitterHelpers.Id(method.MemberName)}({argument});");
+            }
+
+            foreach (var method in binding.ParameterlessMethods)
+            {
+                var condition = string.Join(" || ", method.Bits.Select(bit => ChangeCondition(binding, bit)));
+                source.AppendLine($"                if ({condition})");
+                source.AppendLine("                {");
+                source.AppendLine($"                    this.{EmitterHelpers.Id(method.Name)}();");
+                source.AppendLine("                }");
+            }
+
+            WriteSubscriptionEnd(source, false);
         }
 
         private static void WriteSubscriptionStart(StringBuilder source, BindingSource binding)
@@ -430,7 +460,7 @@ namespace FatLarva.LiveConfig.Generator
             params string[] statements
         )
         {
-            source.AppendLine($"                if ({binding.LocalName}.Live.HasChanged(changes, {bit}))");
+            source.AppendLine($"                if ({ChangeCondition(binding, bit)})");
             source.AppendLine("                {");
             foreach (var statement in statements)
             {
@@ -438,6 +468,11 @@ namespace FatLarva.LiveConfig.Generator
             }
 
             source.AppendLine("                }");
+        }
+
+        private static string ChangeCondition(BindingSource binding, int bit)
+        {
+            return $"{binding.LocalName}.Live.HasChanged(changes, {bit})";
         }
 
         private static void WriteSubscriptionEnd(StringBuilder source, bool beforeCallbacks)
@@ -475,16 +510,19 @@ namespace FatLarva.LiveConfig.Generator
 
         private sealed class BindingSource
         {
-            public BindingSource(string memberName, string localName)
+            public BindingSource(string memberName, string localName, INamedTypeSymbol configType)
             {
                 MemberName = memberName;
                 LocalName = localName;
+                ConfigType = configType;
             }
 
             public string MemberName { get; }
             public string LocalName { get; }
+            public INamedTypeSymbol ConfigType { get; }
             public List<BindingTarget> Fields { get; } = new List<BindingTarget>();
             public List<BindingTarget> Methods { get; } = new List<BindingTarget>();
+            public List<(string Name, int[] Bits)> ParameterlessMethods { get; } = new List<(string, int[])>();
             public Dictionary<int, (ITypeSymbol Type, string Suffix)> Reads { get; } =
                 new Dictionary<int, (ITypeSymbol, string)>();
 

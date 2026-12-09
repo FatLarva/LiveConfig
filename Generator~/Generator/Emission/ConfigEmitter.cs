@@ -263,7 +263,15 @@ namespace FatLarva.LiveConfig.Generator
             Line("{");
             for (var i = 0; i < nodes.Count; i++)
             {
-                Line($"    {EmitterHelpers.Id(nodes[i].Name)} = {i},");
+                var node = nodes[i];
+                if (node.ReaderName == null || ReaderAccessibility(node.Symbol.Type) != "public")
+                {
+                    // Parameterless consumers in another assembly only need the path and its change bit.
+                    Line(
+                        $"    [{Library}LiveConfigPathAttribute({EmitterHelpers.Literal(node.LogicalPath)}, {node.Bit})]");
+                }
+
+                Line($"    {EmitterHelpers.Id(node.Name)} = {i},");
             }
 
             Line("}");

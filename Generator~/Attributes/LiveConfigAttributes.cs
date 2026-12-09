@@ -29,10 +29,21 @@ namespace FatLarva.LiveConfig
             get;
         }
 
+        public string[] AdditionalPaths
+        {
+            get;
+        } = Array.Empty<string>();
+
         public TrackChangeAttribute(string configMember, string path)
         {
             ConfigMember = configMember;
             Path = path;
+        }
+
+        public TrackChangeAttribute(string configMember, string path, params string[] additionalPaths)
+            : this(configMember, path)
+        {
+            AdditionalPaths = additionalPaths;
         }
     }
 }

@@ -2,7 +2,7 @@ using System;
 
 namespace FatLarva.LiveConfig
 {
-    [AttributeUsage(AttributeTargets.Method, Inherited = false)]
+    [AttributeUsage(AttributeTargets.Method | AttributeTargets.Field, Inherited = false)]
     public sealed class LiveConfigPathAttribute : Attribute
     {
         public string Path { get; }
