@@ -1,0 +1,23 @@
+{
+    "name": "FatLarva.LiveConfig.Tests.Editor",
+    "rootNamespace": "FatLarva.LiveConfig.Tests",
+    "references": [
+        "FatLarva.LiveConfig.Editor",
+        "FatLarva.LiveConfig.Tests.Fixtures",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "autoReferenced": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "LiveConfig.Attributes.dll",
+        "nunit.framework.dll"
+    ],
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS",
+        "FATLARVA_LIVECONFIG_TESTS"
+    ]
+}

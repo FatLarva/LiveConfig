@@ -12,7 +12,7 @@ Tune serialized settings in the Inspector and expose read-only getters to gamepl
 - Subscribe to a whole config, one field, a nested branch, or a group of fields.
 - Bind consumer fields and methods with `[TrackChange]`, including consumers that use several configs.
 - Track inline `[Serializable]` classes and structs as whole fields, or expose their child IDs with `[TrackChildren]`.
-- Track a serialized array such as `float[]` as a single field. Editing an element, resizing the array, or changing its order sets the same field flag.
+- Track a serialized `T[]` or `List<T>` as one field. Editing, adding, removing, or reordering elements sets its flag. Consumers can bind either collection to `IReadOnlyList<T>`.
 - Track `[SerializeReference]` objects, lists, and arrays as atomic fields, including edits inside their serialized graphs.
 - Initialize tracking from config `OnEnable` and check custom lifecycle hooks with analyzers.
 - React to Inspector edits and Undo/Redo in Edit Mode and Play Mode.
@@ -101,6 +101,19 @@ Config changes normally come from the Inspector. Custom authoring tools can use 
 | [Architecture](Documentation~/Architecture.md) | Notification sources, snapshots, phase ordering, lifetime, threading, and limitations. |
 | [Source Generator Setup](Samples~/SourceGeneratorSetup/README.md) | Build profile, installation paths, and setup troubleshooting. |
 | [Usage Examples](Samples~/UsageExamples/README.md) | Runnable examples with read-only configs, nested branches, managed references, and custom authoring UI. |
+
+## Run the tests
+
+1. Build the **LiveConfig** profile to install the generator and its attributes.
+2. With Unity Test Framework installed, add `FATLARVA_LIVECONFIG_TESTS` to **Player Settings > Scripting Define Symbols** for the active build target. This opts into tests that compile against the generated API. Embedded packages can then be opened and built from a fresh checkout before enabling the tests.
+3. For a package installed via Git or a registry, also add `"com.fatlarva.liveconfig"` to the existing top-level `testables` array in `Packages/manifest.json`, creating the array if needed. Unity discovers tests in embedded packages automatically.
+4. Open **Window > General > Test Runner**. Run `FatLarva.LiveConfig.Tests.Editor` under **EditMode** and `FatLarva.LiveConfig.Tests.PlayMode` under **PlayMode** in the Editor. The Undo/Redo test creates a temporary config asset and deletes it during teardown.
+
+From a package checkout, run the Roslyn generator diagnostics with:
+
+```sh
+dotnet test Generator~/Tests/LiveConfig.Generator.Tests.csproj
+```
 
 ## License
 
