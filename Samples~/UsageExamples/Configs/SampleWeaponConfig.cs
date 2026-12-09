@@ -28,10 +28,14 @@ namespace FatLarva.LiveConfig.Samples
         [SerializeField, Tooltip("Time between successive shots in a burst, in seconds.")]
         private float[] _burstDelays = { 0.1f, 0.16f, 0.25f };
 
+        [SerializeField, Tooltip("Selectable numbers of shots per burst.")]
+        private List<int> _burstSizes = new List<int> { 2, 3, 5 };
+
         public int Damage => _damage;
         public AimSettings Aim => _aim;
         public ReloadSettings Reload => _reload;
         public IReadOnlyList<float> BurstDelays => _burstDelays ?? Array.Empty<float>();
+        public IReadOnlyList<int> BurstSizes => _burstSizes;
 
 #if UNITY_EDITOR
         public void SetAuthoringValues(int damage, float spread)

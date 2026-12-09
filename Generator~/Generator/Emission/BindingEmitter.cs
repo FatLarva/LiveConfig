@@ -106,13 +106,15 @@ namespace FatLarva.LiveConfig.Generator
 
             if (!TryFindPath(compilation, source, path, schemas, out var valueType, out var bit, out var readerName))
             {
-                Report(context, InvalidPath, location,
-                    $"'{path}' is not a tracked serialized field path on '{source.ToDisplayString()}'. " +
-                    "Mark the containing inline class or struct field with [TrackChildren] to use its child paths.");
+                var useMetadata = !SymbolEqualityComparer.Default.Equals(source.ContainingAssembly, compilation.Assembly);
+                var paths = useMetadata
+                    ? ExportedPaths(source).Select(export => export.Path)
+                    : schemas.TryGetValue(source, out var schema) ? schema?.Paths : null;
+                Report(context, InvalidPath, location, BindingPathDiagnostic.Describe(source, path, paths, useMetadata));
                 return false;
             }
 
-            if (!SymbolEqualityComparer.Default.Equals(targetType, valueType))
+            if (!ConfigReadAccess.CanBindAs(compilation, valueType, targetType))
             {
                 Report(context, InvalidType, location,
                     $"'{member.Name}' has type '{targetType.ToDisplayString()}', but '{path}' on " +
@@ -120,10 +122,10 @@ namespace FatLarva.LiveConfig.Generator
                 return false;
             }
 
-            if (!ConfigReadAccess.TryGetPath(compilation, consumer, source, path, valueType,
-                    out var readSuffix))
+            if (!ConfigReadAccess.TryGetPath(compilation, consumer, source, path, valueType, targetType,
+                    out var readSuffix, out var readType))
             {
-                if (readerName == null)
+                if (readerName == null || !compilation.IsSymbolAccessibleWithin(valueType, consumer.ContainingAssembly))
                 {
                     Report(context, InvalidPath, location,
                         $"'{path}' can be tracked, but its generated reader would require an inaccessible type.");
@@ -131,6 +133,7 @@ namespace FatLarva.LiveConfig.Generator
                 }
 
                 readSuffix = ".Live." + EmitterHelpers.Id(readerName) + "()";
+                readType = valueType;
             }
 
             if (!sources.TryGetValue(sourceName, out var bindingSource))
@@ -139,7 +142,14 @@ namespace FatLarva.LiveConfig.Generator
                 sources.Add(sourceName, bindingSource);
             }
 
-            var assignment = new BindingTarget(member.Name, bit, targetType, readSuffix);
+            // An exact binding can require the original collection even if another target uses a read-only getter.
+            // That original value can also supply every compatible interface target on the same bit.
+            if (!bindingSource.Reads.ContainsKey(bit) || SymbolEqualityComparer.Default.Equals(readType, valueType))
+            {
+                bindingSource.Reads[bit] = (readType, readSuffix);
+            }
+
+            var assignment = new BindingTarget(member.Name, bit, targetType);
             if (member is IFieldSymbol)
             {
                 bindingSource.Fields.Add(assignment);
@@ -264,11 +274,27 @@ namespace FatLarva.LiveConfig.Generator
             valueType = null;
             bit = 0;
             readerName = null;
+            foreach (var entry in ExportedPaths(config))
+            {
+                if (entry.Path == path)
+                {
+                    valueType = entry.Method.ReturnType;
+                    bit = entry.Bit;
+                    readerName = entry.Method.Name;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static IEnumerable<(string Path, int Bit, IMethodSymbol Method)> ExportedPaths(INamedTypeSymbol config)
+        {
             var liveProperty = config.GetMembers("Live").OfType<IPropertySymbol>()
                 .FirstOrDefault(property => !property.IsStatic && property.GetMethod != null);
             if (!(liveProperty?.Type is INamedTypeSymbol liveApi))
             {
-                return false;
+                yield break;
             }
 
             foreach (var member in liveApi.GetMembers().OfType<IMethodSymbol>())
@@ -276,18 +302,13 @@ namespace FatLarva.LiveConfig.Generator
                 foreach (var attribute in member.GetAttributes())
                 {
                     if (IsAttribute(attribute, PathAttributeName) && attribute.ConstructorArguments.Length == 2 &&
-                        attribute.ConstructorArguments[0].Value is string candidate && candidate == path &&
-                        attribute.ConstructorArguments[1].Value is int fieldBit)
+                        attribute.ConstructorArguments[0].Value is string path &&
+                        attribute.ConstructorArguments[1].Value is int bit)
                     {
-                        valueType = member.ReturnType;
-                        bit = fieldBit;
-                        readerName = member.Name;
-                        return true;
+                        yield return (path, bit, member);
                     }
                 }
             }
-
-            return false;
         }
 
         private static string WriteBindingMethod(IEnumerable<BindingSource> sources)
@@ -330,7 +351,7 @@ namespace FatLarva.LiveConfig.Generator
                 foreach (var method in binding.MethodValues())
                 {
                     source.AppendLine(
-                        $"    {EmitterHelpers.TypeName(method.Type)} {MethodValue(binding, method)} = default;");
+                        $"    {EmitterHelpers.TypeName(binding.Reads[method.Bit].Type)} {MethodValue(binding, method)} = default;");
                 }
             }
 
@@ -347,8 +368,15 @@ namespace FatLarva.LiveConfig.Generator
                     WriteSubscriptionStart(source, binding);
                     foreach (var method in binding.Methods)
                     {
+                        var argument = MethodValue(binding, method);
+                        if (!SymbolEqualityComparer.Default.Equals(binding.Reads[method.Bit].Type, method.Type))
+                        {
+                            // Select the annotated overload even when a concrete-collection overload also exists.
+                            argument = $"({EmitterHelpers.TypeName(method.Type)}){argument}";
+                        }
+
                         WriteChangeCheck(source, binding, method.Bit,
-                            $"this.{EmitterHelpers.Id(method.MemberName)}({MethodValue(binding, method)});");
+                            $"this.{EmitterHelpers.Id(method.MemberName)}({argument});");
                     }
 
                     WriteSubscriptionEnd(source, false);
@@ -430,7 +458,7 @@ namespace FatLarva.LiveConfig.Generator
 
         private static string ReadValue(BindingSource binding, BindingTarget target)
         {
-            return binding.LocalName + target.ReadSuffix;
+            return binding.LocalName + binding.Reads[target.Bit].Suffix;
         }
 
         private static bool IsAttribute(AttributeData attribute, string metadataName)
@@ -457,6 +485,8 @@ namespace FatLarva.LiveConfig.Generator
             public string LocalName { get; }
             public List<BindingTarget> Fields { get; } = new List<BindingTarget>();
             public List<BindingTarget> Methods { get; } = new List<BindingTarget>();
+            public Dictionary<int, (ITypeSymbol Type, string Suffix)> Reads { get; } =
+                new Dictionary<int, (ITypeSymbol, string)>();
 
             public IEnumerable<BindingTarget> MethodValues()
             {
@@ -466,18 +496,16 @@ namespace FatLarva.LiveConfig.Generator
 
         private sealed class BindingTarget
         {
-            public BindingTarget(string memberName, int bit, ITypeSymbol type, string readSuffix)
+            public BindingTarget(string memberName, int bit, ITypeSymbol type)
             {
                 MemberName = memberName;
                 Bit = bit;
                 Type = type;
-                ReadSuffix = readSuffix;
             }
 
             public string MemberName { get; }
             public int Bit { get; }
             public ITypeSymbol Type { get; }
-            public string ReadSuffix { get; }
         }
     }
 }

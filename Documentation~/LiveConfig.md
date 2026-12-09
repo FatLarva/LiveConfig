@@ -8,7 +8,7 @@ Use `[LiveConfig]`, `[TrackChildren]`, and `[TrackChange]` in shared code. The c
 
 - Put `[LiveConfig]` on a top-level, non-generic partial `ScriptableObject` class.
 - An inline `[Serializable]` class or struct is tracked as one field by default. Put `[TrackChildren]` on the containing field to expose typed IDs for its direct children. Apply it again to each nested field whose children you want to address.
-- An ordinary one-dimensional serialized array such as `float[]` is tracked as one field. Element edits, size changes, and reordering different values all report the array's ID.
+- An ordinary serialized `T[]` or `List<T>` is tracked as one field. Element edits, size changes, and reordering different values all report the collection's ID.
 - A `[SerializeReference]` field is tracked as one field. This covers a single managed reference and one-dimensional arrays or `List<T>` of managed references. A change inside the serialized graph reports the field's ID.
 - Bindings use case-sensitive paths such as `Aim.Spread`. Each segment is the serialized field name with leading underscores removed and its first character capitalized. For a serialized auto-property, use the property name.
 - If the class supplies or inherits `OnValidate`, provide an explicit hook that preserves the existing validation and calls the generated `MarkLiveConfigDirty()`. A custom authoring tool that modifies a config's managed data directly calls `config.Live.RequestDiff()` after its write. Gameplay consumers read the config through getters.
@@ -54,18 +54,21 @@ public sealed partial class WeaponConfig : ScriptableObject
 
 Editing **Hip Fire → Spread** in the Inspector sets `WeaponConfig.Field.HipFire`. Editing **Aim → Spread** sets both `WeaponConfig.Field.Aim` and `WeaponConfig.AimField.Spread`. Pass any of these IDs to `config.Live.HasChanged` or `config.Live.Subscribe`. The corresponding `[TrackChange]` paths are `"HipFire"`, `"Aim"`, and `"Aim.Spread"`.
 
-### Track an array
+### Track arrays and lists
 
-Declare the array as an ordinary serialized field. A read-only getter can expose it to gameplay code.
+Declare a one-dimensional array or `List<T>` on the config. A getter can expose the same instance through a read-only interface.
 
 ```csharp
 [SerializeField] private float[] _burstDelays = { 0.1f, 0.16f, 0.25f };
+[SerializeField] private List<int> _burstSizes = new List<int> { 2, 3, 5 };
+
 public IReadOnlyList<float> BurstDelays => _burstDelays;
+public IReadOnlyList<int> BurstSizes => _burstSizes;
 ```
 
-Poll `config.Live.HasChanged(WeaponConfig.Field.BurstDelays)` in `Update`, or subscribe with `config.Live.Subscribe(WeaponConfig.Field.BurstDelays, OnBurstDelaysChanged)`. A `[TrackChange]` binding uses the path `"BurstDelays"` and the field's declared type, `float[]`. Element indices have no generated IDs or binding paths. A replacement array with the same ordered values leaves the flag clear.
+Poll `config.Live.HasChanged(WeaponConfig.Field.BurstSizes)` in `Update`, subscribe with `config.Live.Subscribe(WeaponConfig.Field.BurstSizes, OnBurstSizesChanged)`, or bind to `"BurstSizes"`. Each operation observes the whole list. Changing a value, inserting or removing an element, or swapping distinct elements marks the field. Replacing the collection with another instance containing the same ordered values leaves its flag clear.
 
-Unity object reference arrays track slot assignments. Arrays of inline serializable structs and classes track changes to their serialized contents. `[TrackChildren]` on the array reports `LCFG003`. Jagged arrays, multidimensional arrays and ordinary `List<T>` fields are unsupported.
+Collections of Unity object references track slot assignments. For inline serializable elements, editing a field within an element marks the collection. `[TrackChildren]` on the collection reports `LCFG003`. The generated paths stop at the collection field. Supported collections have one level of elements and one dimension.
 
 Polling and subscriptions also work when a base class hides the array’s element type or enclosing struct. A typed binding requires a value the generated code can read and name in C#.
 
@@ -182,7 +185,7 @@ The root view contains changed top-level IDs, including the ID of a changed bran
 
 ## Bind consumer members
 
-On a top-level partial consumer class, put `[TrackChange(nameof(_weaponConfig), "Aim.Spread")]` on a writable instance field with the exact value type. The consumer calls its private generated `SetupLiveConfig()` after assigning the configs and its private `DisposeLiveConfig()` when disabled or disposed. Both calls must be direct calls from the consumer's instance members. Missing setup is error `LCFG106`, and missing disposal is error `LCFG107`. To opt out of automatic binding, remove every `[TrackChange]` and the calls to both generated methods from that consumer. The generated code owns the subscriptions for every config named in the consumer's attributes. Setup initializes bound fields immediately. Calling setup again replaces the existing subscriptions, and disposal is safe to repeat.
+On a top-level partial consumer class, put `[TrackChange(nameof(_weaponConfig), "Aim.Spread")]` on a writable instance field of the serialized value type or a compatible read-only collection interface. The consumer calls its private generated `SetupLiveConfig()` after assigning the configs and its private `DisposeLiveConfig()` when disabled or disposed. Both calls must be direct calls from the consumer's instance members. Missing setup is error `LCFG106`, and missing disposal is error `LCFG107`. To opt out of automatic binding, remove every `[TrackChange]` and the calls to both generated methods from that consumer. The generated code owns the subscriptions for every config named in the consumer's attributes. Setup initializes bound fields immediately. Calling setup again replaces the existing subscriptions, and disposal is safe to repeat.
 
 A consumer can declare type parameters. Declare each config source with its concrete `[LiveConfig]` type so the generator can validate the tracked path and its value type.
 
@@ -208,11 +211,37 @@ private void OnDisable()
 }
 ```
 
+A collection binding can use the declared type or a read-only interface to which that type has an implicit reference conversion. Supported interfaces are `IReadOnlyList<T>`, `IReadOnlyCollection<T>`, and `IReadOnlyDictionary<TKey, TValue>`. This rule applies to tracked fields, including supported `[SerializeReference]` fields. Unity's ordinary `Dictionary<TKey, TValue>` serialization limitations still apply.
+
+```csharp
+[TrackChange(nameof(_weaponConfig), "BurstDelays")]
+private IReadOnlyList<float> _burstDelays;
+
+[TrackChange(nameof(_weaponConfig), "BurstSizes")]
+private void OnBurstSizesChanged(IReadOnlyList<int> sizes)
+{
+    RefreshBurstSelector(sizes);
+}
+```
+
+The field and callback receive the collection reference, so later in-place edits are visible through it. Replacing the source with an equal sequence leaves a bound field pointing to its last delivered instance until the collection contents change or setup runs again. Read the config getter to obtain the current instance after an equal-content replacement. Copy the elements if you need historical values.
+
 The analyzer reports missing lifecycle calls and explains when to make them. It checks for calls in the consumer's instance code. The caller remains responsible for executing those hooks at the correct time.
 
 Put `[TrackChange(nameof(_weaponConfig), "Aim")]` on an instance `void` method with a single `AimSettings` parameter. That method receives the branch value once per changed batch. LiveConfig updates bound fields before dispatching methods. Initialize any values needed on the first frame in your own code.
 
 Bindings read accessible fields and corresponding properties directly. Other paths use readers on `Live` named after the field path. When the config is in a referenced assembly, exported path metadata on `Live` supplies the change bit and reader method. Within one compilation, both generated parts use the source schema, so generation order does not affect binding.
+
+### Diagnose a binding path
+
+Paths are case-sensitive. `LCFG104` identifies the first segment the generator cannot resolve. Fix that segment before checking the remainder.
+
+| Binding path | What to check |
+| --- | --- |
+| `Aim.Reciol.Kick` | With children exposed on `Aim`, correct `Reciol` to the suggested sibling `Recoil`. |
+| `Reload.DurationSeconds` | To bind the child, put `[TrackChildren]` on the serialized `_reload` field. Bind to `Reload` to receive changes to the whole branch. |
+| `BurstSizes[0]` or `BurstDelays.Length` | Bind to the collection field. Its one change flag covers edits to elements, size and order. |
+| `Pattern.Shots` on a `[SerializeReference]` field | Bind to `Pattern`. Its field flag covers changes anywhere in the serialized managed reference. |
 
 ## Build and try the samples
 

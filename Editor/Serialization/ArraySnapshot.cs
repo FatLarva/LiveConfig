@@ -34,5 +34,33 @@ namespace FatLarva.LiveConfig
 
             return current.Length == 0 ? Array.Empty<T>() : (T[])current.Clone();
         }
+
+        public static T[] CaptureList<T>(List<T> current, T[] previous)
+        {
+            if (current == null)
+            {
+                return null;
+            }
+
+            if (previous != null && current.Count == previous.Length)
+            {
+                var comparer = EqualityComparer<T>.Default;
+                var compareReferences = previous is Object[];
+                for (var i = 0; i < previous.Length; i++)
+                {
+                    var equal = compareReferences
+                        ? ReferenceEquals(current[i], previous[i])
+                        : comparer.Equals(current[i], previous[i]);
+                    if (!equal)
+                    {
+                        return current.ToArray();
+                    }
+                }
+
+                return previous;
+            }
+
+            return current.Count == 0 ? Array.Empty<T>() : current.ToArray();
+        }
     }
 }

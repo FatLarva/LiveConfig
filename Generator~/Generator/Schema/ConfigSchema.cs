@@ -58,6 +58,8 @@ namespace FatLarva.LiveConfig.Generator
 
         internal int BitCount => _paths.Count;
 
+        internal IEnumerable<string> Paths => _paths.Keys;
+
         internal bool HasOwnOnValidate
         {
             get;
@@ -275,14 +277,14 @@ namespace FatLarva.LiveConfig.Generator
                 .Any(x => !x.IsStatic && x.Arity == 0 && x.Parameters.Length == 0);
         }
 
-        private static bool IsUserStruct(ITypeSymbol type)
+        internal static bool IsUserStruct(ITypeSymbol type)
         {
             return type is INamedTypeSymbol named && named.TypeKind == TypeKind.Struct && named.Arity == 0
                    && !named.IsRefLikeType && IsCustomSerializableType(named)
                    && !UnityValueTypes.Contains(named.ToDisplayString()) && !IsValueLeaf(named);
         }
 
-        private static bool IsInlineClass(ITypeSymbol type)
+        internal static bool IsInlineClass(ITypeSymbol type)
         {
             return type is INamedTypeSymbol named && named.TypeKind == TypeKind.Class && !named.IsAbstract &&
                    IsCustomSerializableType(named) && !IsUnityObject(named) && !IsCollectionType(named);
@@ -327,7 +329,18 @@ namespace FatLarva.LiveConfig.Generator
             return UnityValueTypes.Contains(type.ToDisplayString()) || IsUnityObject(type);
         }
 
-        private static bool IsInlineArrayElement(ITypeSymbol type)
+        internal static ITypeSymbol CollectionElement(ITypeSymbol type)
+        {
+            if (type is IArrayTypeSymbol array)
+            {
+                return array.ElementType;
+            }
+
+            return type is INamedTypeSymbol list && list.OriginalDefinition.ToDisplayString() ==
+                   "System.Collections.Generic.List<T>" ? list.TypeArguments[0] : null;
+        }
+
+        private static bool IsInlineCollectionElement(ITypeSymbol type)
         {
             if (!(type is INamedTypeSymbol named) || named.IsAbstract || named.IsRefLikeType ||
                 (named.TypeKind != TypeKind.Class && named.TypeKind != TypeKind.Struct))
@@ -358,21 +371,12 @@ namespace FatLarva.LiveConfig.Generator
 
         private static bool IsManagedReferenceField(ITypeSymbol type)
         {
-            if (type is IArrayTypeSymbol array)
+            if (type is IArrayTypeSymbol array && !array.IsSZArray)
             {
-                if (array.Rank != 1)
-                {
-                    return false;
-                }
-
-                type = array.ElementType;
-            }
-            else if (type is INamedTypeSymbol list && list.OriginalDefinition.ToDisplayString() ==
-                     "System.Collections.Generic.List<T>")
-            {
-                type = list.TypeArguments[0];
+                return false;
             }
 
+            type = CollectionElement(type) ?? type;
             if ((type.TypeKind != TypeKind.Class && type.TypeKind != TypeKind.Interface)
                 || type.SpecialType == SpecialType.System_String || IsUnityObject(type))
             {
@@ -450,26 +454,27 @@ namespace FatLarva.LiveConfig.Generator
                 {
                     snapshotKind = SnapshotKind.SerializedProperty;
                 }
-                else if (field.Type is IArrayTypeSymbol array)
+                else if (CollectionElement(field.Type) is ITypeSymbol element)
                 {
                     if (tracksChildren)
                     {
                         report(Diagnostic.Create(InvalidBranch, location, path,
-                            "An array is tracked as one field and cannot use [TrackChildren]."));
+                            "Arrays and lists are tracked as one field and cannot use [TrackChildren]."));
                         hasSkippedFields = true;
                         continue;
                     }
 
-                    var isValueArray = IsValueLeaf(array.ElementType);
-                    if (!array.IsSZArray || (!isValueArray && !IsInlineArrayElement(array.ElementType)))
+                    var isValueElement = IsValueLeaf(element);
+                    if ((field.Type is IArrayTypeSymbol array && !array.IsSZArray) ||
+                        (!isValueElement && !IsInlineCollectionElement(element)))
                     {
                         report(Diagnostic.Create(UnsupportedField, location, path,
-                            $"'{field.Type.ToDisplayString()}' requires a one-dimensional array of Unity-serializable elements."));
+                            $"'{field.Type.ToDisplayString()}' requires a one-dimensional array or List<T> of Unity-serializable elements."));
                         hasSkippedFields = true;
                         continue;
                     }
 
-                    snapshotKind = isValueArray ? SnapshotKind.ValueArray : SnapshotKind.SerializedProperty;
+                    snapshotKind = isValueElement ? SnapshotKind.ValueCollection : SnapshotKind.SerializedProperty;
                 }
                 else if (!isStruct && !isInlineClass && !IsValueLeaf(field.Type))
                 {
@@ -582,7 +587,7 @@ namespace FatLarva.LiveConfig.Generator
     internal enum SnapshotKind
     {
         Value,
-        ValueArray,
+        ValueCollection,
         SerializedProperty
     }
 

@@ -50,9 +50,18 @@ namespace FatLarva.LiveConfig.Generator
                 CompareByReference = kind == SnapshotKind.Value && ConfigSchema.IsUnityObject(type);
                 Name = name;
                 Bits = bits;
-                SnapshotType = kind == SnapshotKind.SerializedProperty
-                    ? Library + "ManagedReferenceSnapshot"
-                    : EmitterHelpers.TypeName(type);
+                switch (kind)
+                {
+                    case SnapshotKind.SerializedProperty:
+                        SnapshotType = Library + "ManagedReferenceSnapshot";
+                        break;
+                    case SnapshotKind.ValueCollection:
+                        SnapshotType = EmitterHelpers.TypeName(ConfigSchema.CollectionElement(type)) + "[]";
+                        break;
+                    default:
+                        SnapshotType = EmitterHelpers.TypeName(type);
+                        break;
+                }
             }
         }
 
@@ -676,9 +685,10 @@ namespace FatLarva.LiveConfig.Generator
                         read = $"{Library}ManagedReferenceSnapshot.Capture(serialized, " +
                                $"{EmitterHelpers.Literal(serializedPath)}{allowMissing})";
                         break;
-                    case SnapshotKind.ValueArray:
-                        read =
-                            $"{Library}ArraySnapshot.Capture({ReadField(instance, ownerType, node.Symbol)}, _liveConfigBaseline.{leaf.Name})";
+                    case SnapshotKind.ValueCollection:
+                        var capture = node.Symbol.Type is IArrayTypeSymbol ? "Capture" : "CaptureList";
+                        read = $"{Library}ArraySnapshot.{capture}({ReadField(instance, ownerType, node.Symbol)}, " +
+                               $"_liveConfigBaseline.{leaf.Name})";
                         break;
                     default:
                         read = ReadField(instance, ownerType, node.Symbol);

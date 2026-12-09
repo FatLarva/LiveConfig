@@ -12,18 +12,24 @@ namespace FatLarva.LiveConfig.Generator
             INamedTypeSymbol config,
             string path,
             ITypeSymbol valueType,
-            out string suffix
+            ITypeSymbol targetType,
+            out string suffix,
+            out ITypeSymbol readType
         )
         {
             var expression = new StringBuilder();
             ITypeSymbol current = config;
             var hasNullableReceiver = false;
-            foreach (var segment in path.Split('.'))
+            var segments = path.Split('.');
+            for (var index = 0; index < segments.Length; index++)
             {
-                var member = FindReadableMember(compilation, consumer, current as INamedTypeSymbol, segment);
+                var leafTarget = index == segments.Length - 1 ? targetType : null;
+                var member = FindReadableMember(compilation, consumer, current as INamedTypeSymbol, segments[index],
+                    leafTarget);
                 if (member == null)
                 {
                     suffix = null;
+                    readType = null;
                     return false;
                 }
 
@@ -43,14 +49,47 @@ namespace FatLarva.LiveConfig.Generator
             }
 
             suffix = expression.ToString();
-            return SymbolEqualityComparer.Default.Equals(current, valueType);
+            readType = current;
+            return CanBindAs(compilation, valueType, current) && CanBindAs(compilation, current, targetType);
+        }
+
+        internal static bool CanBindAs(Compilation compilation, ITypeSymbol source, ITypeSymbol target)
+        {
+            if (SymbolEqualityComparer.Default.Equals(source, target))
+            {
+                return true;
+            }
+
+            if (!(target is INamedTypeSymbol named) || named.TypeKind != TypeKind.Interface)
+            {
+                return false;
+            }
+
+            var definition = named.OriginalDefinition;
+            switch (definition.MetadataName)
+            {
+                case "IReadOnlyList`1":
+                case "IReadOnlyCollection`1":
+                case "IReadOnlyDictionary`2":
+                    var frameworkType = compilation.GetTypeByMetadataName("System.Collections.Generic." + definition.MetadataName);
+                    if (!SymbolEqualityComparer.Default.Equals(definition, frameworkType))
+                    {
+                        return false;
+                    }
+
+                    var conversion = compilation.ClassifyCommonConversion(source, target);
+                    return conversion.IsImplicit && conversion.IsReference;
+                default:
+                    return false;
+            }
         }
 
         private static ISymbol FindReadableMember(
             Compilation compilation,
             INamedTypeSymbol consumer,
             INamedTypeSymbol owner,
-            string name
+            string name,
+            ITypeSymbol leafTarget
         )
         {
             if (owner == null)
@@ -71,7 +110,9 @@ namespace FatLarva.LiveConfig.Generator
             {
                 var property = type.GetMembers(propertyName).OfType<IPropertySymbol>().FirstOrDefault();
                 if (property != null && !property.IsStatic && !property.IsIndexer && property.GetMethod != null &&
-                    (field == null || SymbolEqualityComparer.Default.Equals(property.Type, field.Type)) &&
+                    (field == null || SymbolEqualityComparer.Default.Equals(property.Type, field.Type) ||
+                     (leafTarget != null && CanBindAs(compilation, field.Type, property.Type) &&
+                      CanBindAs(compilation, property.Type, leafTarget))) &&
                     !IsHidden(owner, property) &&
                     compilation.IsSymbolAccessibleWithin(property.GetMethod, consumer, owner))
                 {
@@ -88,7 +129,7 @@ namespace FatLarva.LiveConfig.Generator
             return null;
         }
 
-        private static IFieldSymbol FindSerializedField(INamedTypeSymbol owner, string name)
+        internal static IFieldSymbol FindSerializedField(INamedTypeSymbol owner, string name)
         {
             for (var type = owner; type != null; type = type.BaseType)
             {

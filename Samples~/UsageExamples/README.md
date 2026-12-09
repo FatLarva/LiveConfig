@@ -34,7 +34,7 @@ To restore pristine examples, first save any local changes you want to keep outs
 | --- | --- |
 | `LiveConfigGallery` | In-scene UI that reads the existing examples and visualizes config changes during Play Mode. |
 | `LiveConfigTargetLab` | A visual authoring tool that writes config settings, requests a diff, and observes the resulting changes through subscriptions. |
-| `SampleWeaponConfig` | Private serialized fields, read-only access to a `float[]`, a serialized auto-property, an inline `AimSettings` class with a nested recoil struct, and an atomic reload struct. |
+| `SampleWeaponConfig` | Private serialized fields, read-only getters for a `float[]` and a `List<int>`, a serialized auto-property, an inline `AimSettings` class with a nested recoil struct, and an atomic reload struct. |
 | `SamplePresentationConfig` | A second independent config used by the same consumer. |
 | `PollingExample` | Whole-config flags, field and branch checks, changed-ID enumeration, and non-consuming reads in `Update`. |
 | `SubscriptionExample` | Whole-config, field, branch, and grouped subscriptions with explicit handle ownership. |
@@ -56,6 +56,7 @@ Each scene component has explicit config references assigned in the included pre
 | Reload duration or magazine size. | Reload is reported as one atomic struct; its members have no separate generated field IDs. |
 | Projectile speed. | `ProjectileSpeed` appears in the polling log's root IDs; whole-config subscribers also receive the change. |
 | In the Weapon Inspector, edit one **Burst Delays** value, reorder two different values, or resize the array. | The `BurstDelays` subscription logs the new sequence. In Play Mode, `PollingExample.Update` sees the same field and logs the delays in their new order. |
+| In the Weapon Inspector, add or reorder a **Burst Sizes** entry. | The list's single field flag triggers `BindingExample.OnBurstSizesChanged(IReadOnlyList<int>)`. The callback logs the current sizes alongside the count from its read-only array binding. |
 | Presentation tint or scale. | The same binding consumer responds to a separate config source. |
 | Lifecycle movement speed or label. | Custom validation and inherited hooks run alongside generated tracking. |
 | A field within the managed effect. | Only the effect field is reported, irrespective of which serialized value changed inside it. |
@@ -94,6 +95,6 @@ Target Lab directly modifies each config's managed data and calls `config.Live.R
 
 ## API and diagnostics reference
 
-The package's `Documentation~/LiveConfig.md` explains subscription overloads, exact binding paths and types, and required lifecycle calls. `Documentation~/Architecture.md` describes snapshots, update phases, threading, and supported serialized data.
+The package's `Documentation~/LiveConfig.md` explains subscription overloads, compatible binding types, diagnostics for invalid path segments, and required lifecycle calls. `Documentation~/Architecture.md` describes snapshots, update phases, threading, and supported serialized data.
 
 Unsupported declarations or missing hooks produce analyzer diagnostics. These samples contain valid examples; see the documentation before deliberately removing hooks or changing a binding to an incompatible type.

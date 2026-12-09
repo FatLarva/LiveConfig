@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace FatLarva.LiveConfig.Samples
@@ -16,6 +17,9 @@ namespace FatLarva.LiveConfig.Samples
 
         [TrackChange(nameof(_presentationConfig), "Tint")]
         private Color _tint;
+
+        [TrackChange(nameof(_weaponConfig), "BurstDelays")]
+        private IReadOnlyList<float> _burstDelays;
 
         private AimSettings _aim;
         private float _scale;
@@ -39,6 +43,7 @@ namespace FatLarva.LiveConfig.Samples
             _damage = _weaponConfig.Damage;
             _spread = _weaponConfig.Aim.Spread;
             _tint = _presentationConfig.Tint;
+            _burstDelays = _weaponConfig.BurstDelays;
             _aim = _weaponConfig.Aim;
             _scale = _presentationConfig.Scale;
 
@@ -52,6 +57,13 @@ namespace FatLarva.LiveConfig.Samples
         private void OnDisable()
         {
             DisposeLiveConfig();
+        }
+
+        [TrackChange(nameof(_weaponConfig), "BurstSizes")]
+        private void OnBurstSizesChanged(IReadOnlyList<int> sizes)
+        {
+            Debug.Log($"[LiveConfig Samples/Bindings] Burst sizes: {string.Join(", ", sizes)}. " +
+                      $"The burst schedule has {_burstDelays.Count} delay settings.", this);
         }
 
         [TrackChange(nameof(_weaponConfig), "Aim.Spread")]
