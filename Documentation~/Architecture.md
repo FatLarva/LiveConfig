@@ -43,7 +43,8 @@ The diagram shows Play Mode ordering. In Edit Mode, the Editor update runs the s
 | `ChangeMask` | Holds immutable bit storage and supports bit tests and intersections. |
 | `ChangeSet<TField>` | Exposes the mask range for one level of the schema as typed change tests and enumeration. |
 | `SerializedFieldReader` | Builds typed reader delegates for serialized fields that generated code cannot access directly. |
-| `ManagedReferenceSnapshot` | Captures the serialized graph beneath a field and compares reference identity, concrete types, structure, and serialized leaf values. |
+| `ArraySnapshot` | Keeps a copy of a value array or Unity object reference array and reuses it while its ordered elements match. |
+| `ManagedReferenceSnapshot` | Captures a serialized property subtree for inline array elements and managed-reference fields, including reference identity and concrete types for managed-reference edges. |
 | `LiveConfigPathAttribute` | Carries the path and bit on generated readers for consumers compiled in a separate assembly. |
 | `ConfigThread` | Applies `InternalEditorUtility.CurrentThreadIsMainThread()` for tracking operations. |
 
@@ -88,6 +89,12 @@ Placement before `ScriptRunBehaviourUpdate` gives polling consumers access durin
 
 Generated code captures the selected values into a typed snapshot, compares them against the previous baseline, and advances the baseline. Ordinary values use `EqualityComparer<T>.Default`. Unity object fields use managed reference identity, so modifying a referenced object's contents leaves the reference field unchanged. The generator uses direct access where possible and caches typed reader delegates for otherwise inaccessible serialized fields. Comparison happens once per requested config per phase. Polling and subscription filters use the mask already produced by that comparison.
 
+### Ordinary arrays
+
+A one-dimensional serialized array contributes one bit at its field path. A baseline keeps the element values independently of the live array, since an Inspector edit can change a slot without replacing the array. Comparison checks length and element order. Replacing `[1, 2]` with a new `[1, 2]` leaves the flag clear. Swapping the values to `[2, 1]` marks the field. Every subscriber and polling reader observes that same bit, regardless of how many indices changed in the batch.
+
+For scalars, strings, supported Unity value types and Unity object references, `ArraySnapshot` reads the typed array directly. It reuses the previous snapshot if every slot matches and copies the current elements when the contents change. Unity object elements compare by reference identity. For an array of inline serializable classes or structs, the generated capture reads the serialized subtree. This also catches edits inside a mutable element.
+
 ### Managed-reference fields
 
 `[SerializeReference]` is atomic at the field boundary. A class or interface field, or a one-dimensional array or `List<T>` of managed references, gets one ID where its containing path is exposed. A managed reference inside a serialized struct also contributes to the enclosing struct's change flag. `[TrackChildren]` on that struct can expose the reference field's own ID. The declared type can allow several concrete serialized layouts, so the generator keeps those runtime layouts outside the typed path schema. `[TrackChildren]` on the managed-reference field reports `LCFG003`.
@@ -96,7 +103,7 @@ A config that tracks managed references opens one fresh `SerializedObject` durin
 
 The walk records every reference edge and keeps a visited set of managed IDs for each captured field. It visits an instance's properties once within that field, so cycles terminate. If two tracked fields share a node, each field captures and compares its own reachable graph. Editing that node marks both fields. Unity object references inside the graph contribute their object identity. The walk ends at those references.
 
-Capture work grows with the number of visited serialized properties across the tracked graphs. The native reader, snapshots, visited sets, and boxed leaf values are allocated during baseline or queued comparison capture. A config with only ordinary typed fields keeps the direct comparison path and avoids creating a `SerializedObject`. Polling reads the published mask and never walks a graph.
+Capture work grows with the number of visited serialized properties across the tracked graphs. The native reader, snapshots, visited sets, and boxed leaf values are allocated during baseline or queued comparison capture. All fields that need a serialized subtree share one `SerializedObject` per config capture. A config whose fields all use typed reads, including `float[]`, avoids that allocation. Polling reads the published mask and never walks a graph.
 
 ### Change masks
 
@@ -115,7 +122,7 @@ The first 64 change bits fit in a `ulong`. Additional words are allocated when a
 | `Editor/Changes` | Change masks, mask builders, and typed change-set views. |
 | `Editor/Tracking` | Per-config trackers, the weak tracker registry, and subscription lifetime. |
 | `Editor/Updates` | Editor notifications, request scheduling, dispatch, and PlayerLoop integration. |
-| `Editor/Serialization` | Serialized field access, binding path metadata, and managed-reference snapshots. |
+| `Editor/Serialization` | Serialized field access, binding path metadata, and array and managed-reference snapshots. |
 | `Generator~/Generator/Schema` | Supported-field rules, config paths, and read access analysis. |
 | `Generator~/Generator/Emission` | Generated config and consumer partial classes. |
 | `Generator~/Generator/Analysis` | Lifecycle analyzers. |
@@ -126,7 +133,7 @@ The folders organize source files within the existing namespaces and assemblies.
 
 - Main-thread access is required for tracker creation, polling, subscribing, disposal, diffing, and dispatch. The `OnValidate` request path enqueues by managed reference identity without calling Unity APIs or accessing `Live`. This allows it to run on a loading thread. The public `config.Live` entry point belongs on the Editor thread.
 - Direct writes require an explicit diff request unless they also reach a supported Unity notification path. Asset changes from disk imports or custom tools are observed when Unity sends a supported notification for an already tracked instance or that code requests a diff. A reload captures a new baseline. For a custom tool that must publish a change, use `Live.RequestDiff()` after modifying the existing config on the Editor thread.
-- Ordinary serialized collections and inline mutable classes outside managed-reference snapshots are unsupported. A reference to another Unity asset is tracked by identity. Give the referenced asset its own LiveConfig tracker if consumers need to observe its fields.
+- Ordinary arrays support a single dimension. Jagged arrays, multidimensional arrays, ordinary `List<T>` fields, and standalone inline mutable class fields do not get generated paths. A reference to another Unity asset is tracked by identity. Give the referenced asset its own LiveConfig tracker if consumers need to observe its fields.
 
 ## Editor verification scenarios
 

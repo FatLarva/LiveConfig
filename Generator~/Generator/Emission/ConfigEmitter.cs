@@ -25,7 +25,7 @@ namespace FatLarva.LiveConfig.Generator
 
         private sealed class SnapshotLeaf
         {
-            internal ITypeSymbol Type
+            internal bool CompareByReference
             {
                 get;
             }
@@ -40,21 +40,19 @@ namespace FatLarva.LiveConfig.Generator
                 get;
             }
 
-            internal bool IsManagedReference
+            internal string SnapshotType
             {
                 get;
             }
 
-            internal string SnapshotType => IsManagedReference
-                ? Library + "ManagedReferenceSnapshot"
-                : EmitterHelpers.TypeName(Type);
-
-            internal SnapshotLeaf(ITypeSymbol type, string name, int[] bits, bool isManagedReference)
+            internal SnapshotLeaf(ITypeSymbol type, string name, int[] bits, SnapshotKind kind)
             {
-                Type = type;
+                CompareByReference = kind == SnapshotKind.Value && ConfigSchema.IsUnityObject(type);
                 Name = name;
                 Bits = bits;
-                IsManagedReference = isManagedReference;
+                SnapshotType = kind == SnapshotKind.SerializedProperty
+                    ? Library + "ManagedReferenceSnapshot"
+                    : EmitterHelpers.TypeName(type);
             }
         }
 
@@ -198,7 +196,7 @@ namespace FatLarva.LiveConfig.Generator
             WriteSubscriptions();
             foreach (var node in _schema.Roots)
             {
-                WritePathReaders(node, ReadField("_owner", node.Symbol));
+                WritePathReaders(node, "_owner");
             }
 
             WriteSnapshot();
@@ -426,8 +424,14 @@ namespace FatLarva.LiveConfig.Generator
             Line("    }");
         }
 
-        private void WritePathReaders(ConfigNode node, string expression)
+        private void WritePathReaders(ConfigNode node, string instance)
         {
+            if (node.ReaderName == null)
+            {
+                return;
+            }
+
+            var expression = ReadField(instance, node.Symbol);
             var type = node.Symbol.Type;
             var path = EmitterHelpers.Literal(node.LogicalPath);
             Line();
@@ -442,7 +446,7 @@ namespace FatLarva.LiveConfig.Generator
             {
                 foreach (var child in node.Children)
                 {
-                    WritePathReaders(child, ReadField(expression, child.Symbol));
+                    WritePathReaders(child, expression);
                 }
             }
         }
@@ -572,7 +576,7 @@ namespace FatLarva.LiveConfig.Generator
             Line("private LiveConfigSnapshot CaptureLiveConfig()");
             Line("{");
             Line("    var snapshot = new LiveConfigSnapshot();");
-            if (ContainsManagedReferences(_schema.Roots))
+            if (NeedsSerializedObject(_schema.Roots))
             {
                 // A fresh serialized view sees direct writes as well as Inspector changes.
                 // Its native resources live only for this capture, not for the config's lifetime.
@@ -601,7 +605,7 @@ namespace FatLarva.LiveConfig.Generator
             {
                 var next = "next." + leaf.Name;
                 var prior = "_liveConfigBaseline." + leaf.Name;
-                var comparison = ConfigSchema.IsUnityObject(leaf.Type)
+                var comparison = leaf.CompareByReference
                     ? $"global::System.Object.ReferenceEquals({next}, {prior})"
                     : $"global::System.Collections.Generic.EqualityComparer<{leaf.SnapshotType}>.Default.Equals({next}, {prior})";
                 Line($"    if (!{comparison})");
@@ -632,10 +636,10 @@ namespace FatLarva.LiveConfig.Generator
             Line("}");
         }
 
-        private static bool ContainsManagedReferences(IEnumerable<ConfigNode> nodes)
+        private static bool NeedsSerializedObject(IEnumerable<ConfigNode> nodes)
         {
-            return nodes.Any(node => node.IsManagedReference ||
-                                     (node.Children != null && ContainsManagedReferences(node.Children)));
+            return nodes.Any(node => node.SnapshotKind == SnapshotKind.SerializedProperty ||
+                                     (node.Children != null && NeedsSerializedObject(node.Children)));
         }
 
         private void WriteCapture(ConfigNode node, string instance, string serializedPath, List<int> bits)
@@ -645,24 +649,38 @@ namespace FatLarva.LiveConfig.Generator
                 bits.Add(node.Bit);
             }
 
-            var read = ReadField(instance, node.Symbol);
             if (node.Children == null)
             {
                 var leaf = new SnapshotLeaf(node.Symbol.Type, "Value" + _leaves.Count, bits.ToArray(),
-                    node.IsManagedReference);
+                    node.SnapshotKind);
                 _leaves.Add(leaf);
-                if (node.IsManagedReference)
+                string read;
+                switch (node.SnapshotKind)
                 {
-                    read =
-                        $"{Library}ManagedReferenceSnapshot.Capture(serialized, {EmitterHelpers.Literal(serializedPath)})";
+                    case SnapshotKind.SerializedProperty:
+                        read =
+                            $"{Library}ManagedReferenceSnapshot.Capture(serialized, {EmitterHelpers.Literal(serializedPath)})";
+                        break;
+                    case SnapshotKind.ValueArray:
+                        read =
+                            $"{Library}ArraySnapshot.Capture({ReadField(instance, node.Symbol)}, _liveConfigBaseline.{leaf.Name})";
+                        break;
+                    default:
+                        read = ReadField(instance, node.Symbol);
+                        break;
                 }
 
                 Line($"    snapshot.{leaf.Name} = {read};");
             }
             else
             {
-                var value = "value" + _captureIndex++;
-                Line($"    var {value} = {read};");
+                string value = null;
+                if (node.CanReadField)
+                {
+                    value = "value" + _captureIndex++;
+                    Line($"    var {value} = {ReadField(instance, node.Symbol)};");
+                }
+
                 foreach (var child in node.Children)
                 {
                     WriteCapture(child, value, serializedPath + "." + child.Symbol.MetadataName, bits);

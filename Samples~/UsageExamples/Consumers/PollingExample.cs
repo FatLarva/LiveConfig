@@ -79,6 +79,11 @@ namespace FatLarva.LiveConfig.Samples
                 message.Append(' ').Append(field);
             }
 
+            if (live.HasChanged(SampleWeaponConfig.Field.BurstDelays))
+            {
+                message.Append("; burst delays (s): ").Append(string.Join(", ", _weaponConfig.BurstDelays));
+            }
+
             if (changes.HasChanged(SampleWeaponConfig.Field.Aim))
             {
                 message.Append("; Aim IDs:");

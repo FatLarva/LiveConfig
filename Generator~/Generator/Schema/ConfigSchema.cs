@@ -38,6 +38,8 @@ namespace FatLarva.LiveConfig.Generator
             "UnityEngine.Matrix4x4", "UnityEngine.Hash128", "UnityEngine.RenderingLayerMask"
         };
 
+        private readonly Compilation _compilation;
+
         private readonly Dictionary<string, ConfigNode> _paths =
             new Dictionary<string, ConfigNode>(StringComparer.Ordinal);
 
@@ -73,8 +75,9 @@ namespace FatLarva.LiveConfig.Generator
             get;
         }
 
-        private ConfigSchema(INamedTypeSymbol type, Action<Diagnostic> report)
+        private ConfigSchema(Compilation compilation, INamedTypeSymbol type, Action<Diagnostic> report)
         {
+            _compilation = compilation;
             Type = type;
             HasOwnOnValidate = FindOnValidate(type);
             HasOwnOnEnable = type.GetMembers("OnEnable").OfType<IMethodSymbol>().Any(IsOnEnable);
@@ -96,6 +99,11 @@ namespace FatLarva.LiveConfig.Generator
                 StringComparer.Ordinal);
             foreach (var node in _paths.Values.OrderBy(x => x.LogicalPath, StringComparer.Ordinal))
             {
+                if (!node.CanReadField)
+                {
+                    continue;
+                }
+
                 var name = "ReadLiveConfig" + node.LogicalPath.Replace('.', '_');
                 var suffix = 2;
                 node.ReaderName = name;
@@ -144,7 +152,7 @@ namespace FatLarva.LiveConfig.Generator
             }
 
             var isValid = true;
-            var schema = new ConfigSchema(config, diagnostic =>
+            var schema = new ConfigSchema(compilation, config, diagnostic =>
             {
                 isValid &= diagnostic.Severity != DiagnosticSeverity.Error;
                 report(diagnostic);
@@ -262,6 +270,30 @@ namespace FatLarva.LiveConfig.Generator
             return UnityValueTypes.Contains(type.ToDisplayString()) || IsUnityObject(type);
         }
 
+        private static bool IsInlineArrayElement(ITypeSymbol type)
+        {
+            if (!(type is INamedTypeSymbol named) || named.IsAbstract || named.IsRefLikeType ||
+                (named.TypeKind != TypeKind.Class && named.TypeKind != TypeKind.Struct))
+            {
+                return false;
+            }
+
+            switch (named.ToDisplayString())
+            {
+                case "UnityEngine.AnimationCurve":
+                case "UnityEngine.Gradient":
+                case "UnityEngine.GUIStyle":
+                case "UnityEngine.RectOffset":
+                case "UnityEngine.PropertyName":
+                case "UnityEngine.Rendering.SphericalHarmonicsL2":
+                    return true;
+            }
+
+            // CLR serializability alone would also admit framework types such as DateTime and collections.
+            var ns = named.ContainingNamespace.ToDisplayString();
+            return named.IsSerializable && ns != "System" && !ns.StartsWith("System.", StringComparison.Ordinal);
+        }
+
         private static bool IsManagedReferenceField(ITypeSymbol type)
         {
             if (type is IArrayTypeSymbol array)
@@ -303,10 +335,11 @@ namespace FatLarva.LiveConfig.Generator
             return true;
         }
 
-        private static List<ConfigNode> ReadFields(
+        private List<ConfigNode> ReadFields(
             IEnumerable<IFieldSymbol> fields,
             string prefix,
-            Action<Diagnostic> report
+            Action<Diagnostic> report,
+            bool canReadOwner = true
         )
         {
             var nodes = new List<ConfigNode>();
@@ -339,7 +372,31 @@ namespace FatLarva.LiveConfig.Generator
                     continue;
                 }
 
-                if (!isManagedReference && !isStruct && !IsValueLeaf(field.Type))
+                var snapshotKind = SnapshotKind.Value;
+                if (isManagedReference)
+                {
+                    snapshotKind = SnapshotKind.SerializedProperty;
+                }
+                else if (field.Type is IArrayTypeSymbol array)
+                {
+                    if (tracksChildren)
+                    {
+                        report(Diagnostic.Create(InvalidBranch, location, path,
+                            "An array is tracked as one field and cannot use [TrackChildren]."));
+                        continue;
+                    }
+
+                    var isValueArray = IsValueLeaf(array.ElementType);
+                    if (!array.IsSZArray || (!isValueArray && !IsInlineArrayElement(array.ElementType)))
+                    {
+                        report(Diagnostic.Create(UnsupportedField, location, path,
+                            $"'{field.Type.ToDisplayString()}' requires a one-dimensional array of Unity-serializable elements."));
+                        continue;
+                    }
+
+                    snapshotKind = isValueArray ? SnapshotKind.ValueArray : SnapshotKind.SerializedProperty;
+                }
+                else if (!isStruct && !IsValueLeaf(field.Type))
                 {
                     report(Diagnostic.Create(tracksChildren ? InvalidBranch : UnsupportedField, location, path,
                         $"'{field.Type.ToDisplayString()}' is unsupported. Use serialized values or Unity object references."));
@@ -360,8 +417,16 @@ namespace FatLarva.LiveConfig.Generator
                     continue;
                 }
 
+                // Serialized paths can traverse private types that the generated config cannot name.
+                // Descendants still contribute their regular bits even if a parent requires this fallback.
+                var canReadField = canReadOwner && _compilation.IsSymbolAccessibleWithin(field.Type, Type);
+                if (!canReadField)
+                {
+                    snapshotKind = SnapshotKind.SerializedProperty;
+                }
+
                 var children = !isManagedReference && isStruct
-                    ? ReadFields(field.Type.GetMembers().OfType<IFieldSymbol>(), path + ".", report)
+                    ? ReadFields(field.Type.GetMembers().OfType<IFieldSymbol>(), path + ".", report, canReadField)
                     : null;
                 if (children != null && children.Count == 0)
                 {
@@ -370,7 +435,7 @@ namespace FatLarva.LiveConfig.Generator
                     continue;
                 }
 
-                nodes.Add(new ConfigNode(field, name, path, children, tracksChildren, isManagedReference));
+                nodes.Add(new ConfigNode(field, name, path, children, tracksChildren, snapshotKind, canReadField));
             }
 
             return nodes;
@@ -389,6 +454,13 @@ namespace FatLarva.LiveConfig.Generator
                 AssignBits(node.Children);
             }
         }
+    }
+
+    internal enum SnapshotKind
+    {
+        Value,
+        ValueArray,
+        SerializedProperty
     }
 
     internal sealed class ConfigNode
@@ -418,7 +490,12 @@ namespace FatLarva.LiveConfig.Generator
             get;
         }
 
-        internal bool IsManagedReference
+        internal SnapshotKind SnapshotKind
+        {
+            get;
+        }
+
+        internal bool CanReadField
         {
             get;
         }
@@ -441,7 +518,8 @@ namespace FatLarva.LiveConfig.Generator
             string logicalPath,
             List<ConfigNode> children,
             bool tracksChildren,
-            bool isManagedReference
+            SnapshotKind snapshotKind,
+            bool canReadField
         )
         {
             Symbol = symbol;
@@ -449,7 +527,8 @@ namespace FatLarva.LiveConfig.Generator
             LogicalPath = logicalPath;
             Children = children;
             TracksChildren = tracksChildren;
-            IsManagedReference = isManagedReference;
+            SnapshotKind = snapshotKind;
+            CanReadField = canReadField;
         }
     }
 }

@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace FatLarva.LiveConfig.Samples
@@ -23,9 +25,13 @@ namespace FatLarva.LiveConfig.Samples
             private set;
         } = 40;
 
+        [SerializeField, Tooltip("Time between successive shots in a burst, in seconds.")]
+        private float[] _burstDelays = { 0.1f, 0.16f, 0.25f };
+
         public int Damage => _damage;
         public AimSettings Aim => _aim;
         public ReloadSettings Reload => _reload;
+        public IReadOnlyList<float> BurstDelays => _burstDelays ?? Array.Empty<float>();
 
 #if UNITY_EDITOR
         public void SetAuthoringValues(int damage, float spread)

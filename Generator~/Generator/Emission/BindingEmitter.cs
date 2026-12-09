@@ -119,15 +119,25 @@ namespace FatLarva.LiveConfig.Generator
                 return false;
             }
 
+            if (!ConfigReadAccess.TryGetPath(context.Compilation, consumer, source, path, valueType,
+                    out var readSuffix))
+            {
+                if (readerName == null)
+                {
+                    Report(context, InvalidPath, location,
+                        $"'{path}' can be tracked, but its generated reader would require an inaccessible type.");
+                    return false;
+                }
+
+                readSuffix = ".Live." + EmitterHelpers.Id(readerName) + "()";
+            }
+
             if (!sources.TryGetValue(sourceName, out var bindingSource))
             {
                 bindingSource = new BindingSource(sourceName, EmitterHelpers.Id(sourceName + "Source"));
                 sources.Add(sourceName, bindingSource);
             }
 
-            var readSuffix = ConfigReadAccess.TryGetPath(context.Compilation, consumer, source, path, valueType, out var directPath)
-                ? directPath
-                : ".Live." + EmitterHelpers.Id(readerName) + "()";
             var assignment = new BindingTarget(member.Name, bit, targetType, readSuffix);
             if (member is IFieldSymbol)
             {

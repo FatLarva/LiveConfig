@@ -8,12 +8,13 @@ Use `[LiveConfig]`, `[TrackChildren]`, and `[TrackChange]` in shared code. The c
 
 - Put `[LiveConfig]` on a top-level, non-generic partial `ScriptableObject` class.
 - A serialized `[Serializable]` struct is tracked as one field by default. Put `[TrackChildren]` on a struct field to expose typed IDs for its children. Use the attribute on each branch that should expose its own children.
+- An ordinary one-dimensional serialized array such as `float[]` is tracked as one field. Element edits, size changes, and reordering different values all report the array's ID.
 - A `[SerializeReference]` field is tracked as one field. This covers a single managed reference and one-dimensional arrays or `List<T>` of managed references. A change inside the serialized graph reports the field's ID.
 - Bindings use case-sensitive paths such as `Aim.Spread`. Each segment is the serialized field name with leading underscores removed and its first character capitalized. For a serialized auto-property, use the property name.
 - If the class supplies or inherits `OnValidate`, provide an explicit hook that preserves the existing validation and calls the generated `MarkLiveConfigDirty()`. A custom authoring tool that modifies a config's managed data directly calls `config.Live.RequestDiff()` after its write. Gameplay consumers read the config through getters.
 - The generator adds `OnEnable` to capture the loaded values and start tracking automatically. If the config declares its own `OnEnable`, call `InitializeLiveConfig()` directly inside that method, after initializing its values. Missing this call is analyzer error `LCFG005`. An inherited `OnEnable` also requires an explicit hook that preserves the base initialization and calls the initializer.
 - Entering Play Mode refreshes the baseline for already tracked configs, including when domain reload is disabled. Loading a config later initializes it through `OnEnable`. Initialization clears old change flags and preserves existing subscriptions; consumers do not need to access `Live` in advance.
-- Validation and targeted Editor property-change events schedule a comparison, including when Undo or Redo publishes a property change for the config. Multiple requests for an instance in one processing phase compare its final values to the baseline. Unity object fields compare references. Ordinary serialized collections and inline mutable classes outside a managed-reference graph remain unsupported.
+- Validation and targeted Editor property-change events schedule a comparison, including when Undo or Redo publishes a property change for the config. Multiple requests for an instance in one processing phase compare its final values to the baseline. Unity object fields compare references.
 
 If the config already has an `OnEnable`, keep its normal initialization and add the Editor hook:
 
@@ -26,6 +27,21 @@ private void OnEnable()
 #endif
 }
 ```
+
+### Track an array
+
+Declare the array as an ordinary serialized field. A read-only getter can expose it to gameplay code.
+
+```csharp
+[SerializeField] private float[] _burstDelays = { 0.1f, 0.16f, 0.25f };
+public IReadOnlyList<float> BurstDelays => _burstDelays;
+```
+
+Poll `config.Live.HasChanged(WeaponConfig.Field.BurstDelays)` in `Update`, or subscribe with `config.Live.Subscribe(WeaponConfig.Field.BurstDelays, OnBurstDelaysChanged)`. A `[TrackChange]` binding uses the path `"BurstDelays"` and the field's declared type, `float[]`. Element indices have no generated IDs or binding paths. A replacement array with the same ordered values leaves the flag clear.
+
+Unity object reference arrays track slot assignments. Arrays of inline serializable structs and classes track changes to their serialized contents. `[TrackChildren]` on the array reports `LCFG003`. Jagged arrays, multidimensional arrays and ordinary `List<T>` fields are unsupported.
+
+Polling and subscriptions also work when a base class hides the array’s element type or enclosing struct. A typed binding requires a value the generated code can read and name in C#.
 
 ### Track a managed reference
 

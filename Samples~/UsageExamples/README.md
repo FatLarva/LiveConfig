@@ -34,7 +34,7 @@ To restore pristine examples, first save any local changes you want to keep outs
 | --- | --- |
 | `LiveConfigGallery` | In-scene UI that reads the existing examples and visualizes config changes during Play Mode. |
 | `LiveConfigTargetLab` | A visual authoring tool that writes config settings, requests a diff, and observes the resulting changes through subscriptions. |
-| `SampleWeaponConfig` | Private serialized fields, public getters, a serialized auto-property, nested tracked structs, and an atomic struct. |
+| `SampleWeaponConfig` | Private serialized fields, read-only access to a `float[]`, a serialized auto-property, nested tracked structs, and an atomic struct. |
 | `SamplePresentationConfig` | A second independent config used by the same consumer. |
 | `PollingExample` | Whole-config flags, field and branch checks, changed-ID enumeration, and non-consuming reads in `Update`. |
 | `SubscriptionExample` | Whole-config, field, branch, and grouped subscriptions with explicit handle ownership. |
@@ -55,6 +55,7 @@ Each scene component has explicit config references assigned in the included pre
 | A recoil setting under Aim. | Nested tracked-branch flags are available independently of Spread. |
 | Reload duration or magazine size. | Reload is reported as one atomic struct; its members have no separate generated field IDs. |
 | Projectile speed. | `ProjectileSpeed` appears in the polling log's root IDs; whole-config subscribers also receive the change. |
+| In the Weapon Inspector, edit one **Burst Delays** value, reorder two different values, or resize the array. | The `BurstDelays` subscription logs the new sequence. In Play Mode, `PollingExample.Update` sees the same field and logs the delays in their new order. |
 | Presentation tint or scale. | The same binding consumer responds to a separate config source. |
 | Lifecycle movement speed or label. | Custom validation and inherited hooks run alongside generated tracking. |
 | A field within the managed effect. | Only the effect field is reported, irrespective of which serialized value changed inside it. |
