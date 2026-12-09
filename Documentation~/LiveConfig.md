@@ -8,6 +8,7 @@ Use `[LiveConfig]`, `[TrackChildren]`, and `[TrackChange]` in shared code. The c
 
 - Put `[LiveConfig]` on a top-level, non-generic partial `ScriptableObject` class.
 - An inline `[Serializable]` class or struct is tracked as one field by default. Put `[TrackChildren]` on the containing field to expose typed IDs for its direct children. Apply it again to each nested field whose children you want to address.
+- A serialized `AnimationCurve` or `Gradient` is tracked as one field. Editing a key in the Inspector sets its flag. A closed generic serializable struct such as `StatRange<float>` follows the same rules as an ordinary struct.
 - An ordinary serialized `T[]` or `List<T>` is tracked as one field. Element edits, size changes, and reordering different values all report the collection's ID.
 - A `[SerializeReference]` field is tracked as one field. This covers a single managed reference and one-dimensional arrays or `List<T>` of managed references. A change inside the serialized graph reports the field's ID.
 - Bindings use case-sensitive paths such as `Aim.Spread`. Each segment is the serialized field name with leading underscores removed and its first character capitalized. For a serialized auto-property, use the property name.
@@ -53,6 +54,29 @@ public sealed partial class WeaponConfig : ScriptableObject
 ```
 
 Editing **Hip Fire → Spread** in the Inspector sets `WeaponConfig.Field.HipFire`. Editing **Aim → Spread** sets both `WeaponConfig.Field.Aim` and `WeaponConfig.AimField.Spread`. Pass any of these IDs to `config.Live.HasChanged` or `config.Live.Subscribe`. The corresponding `[TrackChange]` paths are `"HipFire"`, `"Aim"`, and `"Aim.Spread"`.
+
+### Track curves, gradients and generic structs
+
+The following config exposes the range endpoints independently. Each curve or gradient has one ID for its complete serialized value.
+
+```csharp
+[System.Serializable]
+public struct StatRange<T>
+{
+    [SerializeField] private T _min;
+    [SerializeField] private T _max;
+}
+
+[LiveConfig]
+public sealed partial class BeamConfig : ScriptableObject
+{
+    [SerializeField, TrackChildren] private StatRange<float> _intensity;
+    [SerializeField] private AnimationCurve _damageFalloff = AnimationCurve.Linear(0f, 1f, 1f, 0f);
+    [SerializeField] private Gradient _beamTint = new Gradient();
+}
+```
+
+Changing the maximum sets both `BeamConfig.IntensityField.Max` and `BeamConfig.Field.Intensity`. Moving a curve key sets `Field.DamageFalloff`. Changing a gradient color or alpha key sets `Field.BeamTint`. A curve inside an inline struct also contributes to the enclosing field's flag, including when the struct is tracked as one field.
 
 ### Track arrays and lists
 
@@ -185,7 +209,7 @@ The root view contains changed top-level IDs, including the ID of a changed bran
 
 ## Bind consumer members
 
-On a top-level partial consumer class, put `[TrackChange(nameof(_weaponConfig), "Aim.Spread")]` on a writable instance field of the serialized value type or a compatible read-only collection interface. The consumer calls its private generated `SetupLiveConfig()` after assigning the configs and its private `DisposeLiveConfig()` when disabled or disposed. Both calls must be direct calls from the consumer's instance members. Missing setup is error `LCFG106`, and missing disposal is error `LCFG107`. To opt out of automatic binding, remove every `[TrackChange]` and the calls to both generated methods from that consumer. The generated code owns the subscriptions for every config named in the consumer's attributes. Setup initializes bound fields immediately. Calling setup again replaces the existing subscriptions, and disposal is safe to repeat.
+On a top-level partial consumer class, put `[TrackChange(nameof(_weaponConfig), "Aim.Spread")]` on a writable instance field of the serialized value type or a compatible read-only collection interface. Call the private generated `SetupLiveConfig()` when the consumer starts and `DisposeLiveConfig()` when it is disabled or disposed. Both calls must be direct calls from the consumer's instance members. Missing setup is error `LCFG106`, and missing disposal is error `LCFG107`. To opt out of automatic binding, remove every `[TrackChange]` and both generated calls. Setup initializes bound fields immediately, and disposal is safe to repeat.
 
 A consumer can declare type parameters. Declare each config source with its concrete `[LiveConfig]` type so the generator can validate the tracked path and its value type.
 
@@ -229,6 +253,24 @@ The field and callback receive the collection reference, so later in-place edits
 The analyzer reports missing lifecycle calls and explains when to make them. It checks for calls in the consumer's instance code. The caller remains responsible for executing those hooks at the correct time.
 
 Put `[TrackChange(nameof(_weaponConfig), "Aim")]` on an instance `void` method with a single `AimSettings` parameter. That method receives the branch value once per changed batch. LiveConfig updates bound fields before dispatching methods. Initialize any values needed on the first frame in your own code.
+
+A parameterless instance `void` method can listen to several paths on the same config. For example, a reticle can depend on both aim spread and projectile speed.
+
+```csharp
+[TrackChange(nameof(_weaponConfig), "Aim.Spread", "ProjectileSpeed")]
+private void RebuildReticle()
+{
+    _reticle.SetTrajectory(_weaponConfig.Aim.Spread, _weaponConfig.ProjectileSpeed);
+}
+```
+
+If either path changes, the method runs once after bound fields have been updated. Changing both in one batch still produces one call. A parameterless method can also listen to a single path. Use a single path for a field or a method that takes a value.
+
+### Replace or clear a config source
+
+An active Unity consumer follows Inspector assignments to its config references, including Undo and Redo. Dropping a different asset into `_weaponConfig` disconnects the previous instance and initializes bound fields from the new one. Clearing that slot sets its bound fields to `default` and leaves bindings to other configs active. An empty slot is valid during the initial setup as well. Bound methods run on config value changes. Setup, assignment and clearing update bound fields without invoking those methods.
+
+After assigning a source directly in C#, call `SetupLiveConfig()` to apply it immediately. Plain C# consumers also use this call after replacing a source. A config's own reference to another `ScriptableObject` tracks assignment by identity. To observe edits inside that asset, subscribe to the referenced config's `Live` separately.
 
 Bindings read accessible fields and corresponding properties directly. Other paths use readers on `Live` named after the field path. When the config is in a referenced assembly, exported path metadata on `Live` supplies the change bit and reader method. Within one compilation, both generated parts use the source schema, so generation order does not affect binding.
 

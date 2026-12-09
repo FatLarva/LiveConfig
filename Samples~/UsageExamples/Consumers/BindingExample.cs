@@ -21,7 +21,10 @@ namespace FatLarva.LiveConfig.Samples
         [TrackChange(nameof(_weaponConfig), "BurstDelays")]
         private IReadOnlyList<float> _burstDelays;
 
+        [TrackChange(nameof(_weaponConfig), "Aim")]
         private AimSettings _aim;
+
+        [TrackChange(nameof(_presentationConfig), "Scale")]
         private float _scale;
 
         public int Damage => _damage;
@@ -32,20 +35,13 @@ namespace FatLarva.LiveConfig.Samples
 
         private void OnEnable()
         {
-            if (_weaponConfig == null || _presentationConfig == null)
-            {
-                Debug.LogError("[LiveConfig Samples/Bindings] Assign both configs before enabling this component.",
-                    this);
-                return;
-            }
-
             // Game initialization remains valid when generated Editor hooks are absent in a Player.
-            _damage = _weaponConfig.Damage;
-            _spread = _weaponConfig.Aim.Spread;
-            _tint = _presentationConfig.Tint;
-            _burstDelays = _weaponConfig.BurstDelays;
-            _aim = _weaponConfig.Aim;
-            _scale = _presentationConfig.Scale;
+            _aim = _weaponConfig != null ? _weaponConfig.Aim : null;
+            _spread = _aim?.Spread ?? 0f;
+            _damage = _weaponConfig != null ? _weaponConfig.Damage : 0;
+            _burstDelays = _weaponConfig != null ? _weaponConfig.BurstDelays : null;
+            _tint = _presentationConfig != null ? _presentationConfig.Tint : default;
+            _scale = _presentationConfig != null ? _presentationConfig.Scale : 0f;
 
 #if UNITY_EDITOR
             // One call owns the generated subscriptions to both config instances.
@@ -66,16 +62,15 @@ namespace FatLarva.LiveConfig.Samples
                       $"The burst schedule has {_burstDelays.Count} delay settings.", this);
         }
 
-        [TrackChange(nameof(_weaponConfig), "Aim.Spread")]
-        private void OnSpreadChanged(float spread)
+        [TrackChange(nameof(_weaponConfig), "Damage", "Aim.Spread")]
+        private void OnBallisticsChanged()
         {
-            Debug.Log($"[LiveConfig Samples/Bindings] Spread method received {spread}; bound field is already {_spread}.", this);
+            Debug.Log($"[LiveConfig Samples/Bindings] Ballistics changed: damage={_damage}, spread={_spread}.", this);
         }
 
         [TrackChange(nameof(_weaponConfig), "Aim")]
         private void OnAimChanged(AimSettings aim)
         {
-            _aim = aim;
             Debug.Log($"[LiveConfig Samples/Bindings] Whole Aim branch: spread={aim.Spread}, kick={aim.Recoil.Kick}.", this);
         }
 
@@ -89,8 +84,7 @@ namespace FatLarva.LiveConfig.Samples
         [TrackChange(nameof(_presentationConfig), "Scale")]
         private void OnScaleChanged(float scale)
         {
-            _scale = scale;
-            Debug.Log($"[LiveConfig Samples/Bindings] Presentation scale = {_scale}.", this);
+            Debug.Log($"[LiveConfig Samples/Bindings] Presentation scale = {scale}.", this);
         }
 #endif
     }

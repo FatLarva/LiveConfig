@@ -10,8 +10,9 @@ Tune serialized settings in the Inspector and expose read-only getters to gamepl
 
 - Poll the current frame with `Live.HasChanges`, `HasChanged`, `Changes`, and `GetChanges()`.
 - Subscribe to a whole config, one field, a nested branch, or a group of fields.
-- Bind consumer fields and methods with `[TrackChange]`, including consumers that use several configs.
-- Track inline `[Serializable]` classes and structs as whole fields, or expose their child IDs with `[TrackChildren]`.
+- Bind consumer fields and methods with `[TrackChange]`. A parameterless method can listen to several paths on one config and run once per batch.
+- Replace or clear a config reference on an active Unity consumer in the Inspector. Bound fields refresh and other config sources stay subscribed.
+- Track `AnimationCurve`, `Gradient`, and inline `[Serializable]` classes and structs, including closed generic structs. Use `[TrackChildren]` on an inline class or struct to expose its child IDs.
 - Track a serialized `T[]` or `List<T>` as one field. Editing, adding, removing, or reordering elements sets its flag. Consumers can bind either collection to `IReadOnlyList<T>`.
 - Track `[SerializeReference]` objects, lists, and arrays as atomic fields, including edits inside their serialized graphs.
 - Initialize tracking from config `OnEnable` and check custom lifecycle hooks with analyzers.
@@ -78,14 +79,14 @@ private void Update()
 #endif
 ```
 
-For automatic binding, annotate a writable field or a one-argument `void` method on a partial consumer:
+For automatic binding, annotate a writable field on a partial consumer. A method can receive a changed value, or listen to one or more paths and read the values it needs.
 
 ```csharp
 [TrackChange(nameof(_weaponConfig), "Damage")]
 private int _cachedDamage;
 ```
 
-Initialize the cached value from `_weaponConfig.Damage` in ordinary code so it also works in a Player. In Editor code, call the private generated `SetupLiveConfig()` directly from the consumer after assigning config references. Call the private `DisposeLiveConfig()` directly when the consumer is disabled or disposed. Each missing call is a compile error. The generated methods own their subscription handles. The usage sample includes MonoBehaviour and plain C# lifetimes.
+Initialize the cached value from `_weaponConfig.Damage` in ordinary code so it also works in a Player. In Editor code, call the private generated `SetupLiveConfig()` when the consumer starts and `DisposeLiveConfig()` when it is disabled or disposed. Each missing call is a compile error. The generated methods own their subscription handles. The usage sample includes MonoBehaviour and plain C# lifetimes.
 
 ## Behavior
 

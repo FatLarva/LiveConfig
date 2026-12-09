@@ -38,7 +38,7 @@ To restore pristine examples, first save any local changes you want to keep outs
 | `SamplePresentationConfig` | A second independent config used by the same consumer. |
 | `PollingExample` | Whole-config flags, field and branch checks, changed-ID enumeration, and non-consuming reads in `Update`. |
 | `SubscriptionExample` | Whole-config, field, branch, and grouped subscriptions with explicit handle ownership. |
-| `BindingExample` | Generated field assignments and method callbacks, several config sources, setup, and disposal. |
+| `BindingExample` | Bound fields, a typed callback, a parameterless callback shared by Damage and Aim.Spread, and two independently replaceable config sources. |
 | `PlainWeaponConsumer` / `PlainConsumerExample` | A plain C# object's constructor/disposal lifetime owned by a MonoBehaviour. |
 | `SampleConfigBase` / `SampleLifecycleConfig` / `LifecycleExample` | Preserving inherited `OnEnable` and `OnValidate` behavior while calling the generated initialization and dirty hooks. |
 | `SampleManagedReferenceConfig` / `ManagedReferenceExample` | Polymorphic managed references, lists, and arrays reported as atomic fields. |
@@ -58,6 +58,8 @@ Each scene component has explicit config references assigned in the included pre
 | In the Weapon Inspector, edit one **Burst Delays** value, reorder two different values, or resize the array. | The `BurstDelays` subscription logs the new sequence. In Play Mode, `PollingExample.Update` sees the same field and logs the delays in their new order. |
 | In the Weapon Inspector, add or reorder a **Burst Sizes** entry. | The list's single field flag triggers `BindingExample.OnBurstSizesChanged(IReadOnlyList<int>)`. The callback logs the current sizes alongside the count from its read-only array binding. |
 | Presentation tint or scale. | The same binding consumer responds to a separate config source. |
+| Pause Play Mode, change both weapon damage and spread in Target Lab, then step one frame. | The grouped `OnBallisticsChanged()` handler logs once with both updated field values. |
+| While `BindingExample` is enabled, drag a different weapon config into its **Weapon Config** slot, clear the slot, then Undo. | Its bound weapon fields follow the assigned asset and reset on clearing. The presentation bindings stay active throughout. |
 | Lifecycle movement speed or label. | Custom validation and inherited hooks run alongside generated tracking. |
 | A field within the managed effect. | Only the effect field is reported, irrespective of which serialized value changed inside it. |
 | Change the effect's concrete type or select `None`. | Replacement and null transitions report the effect field. |

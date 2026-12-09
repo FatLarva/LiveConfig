@@ -329,7 +329,7 @@ namespace FatLarva.LiveConfig.Samples
 
         private void OnPointerDown(PointerDownEvent evt)
         {
-            if (_screen == Screen.Range && evt.button == 0)
+            if (_screen == Screen.Range && evt.button == 0 && _bindings.Aim != null)
             {
                 _aim = BoardPosition(evt.localPosition);
                 _range.Fire(_aim, _bindings.Damage, _bindings.Spread,

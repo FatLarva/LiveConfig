@@ -23,12 +23,15 @@ The diagram shows Play Mode ordering. In Edit Mode, the Editor update runs the s
 
 `ConfigObjectChangeListener` reads `ChangeAssetObjectProperties` events from `ObjectChangeEvents.changesPublished`. It resolves each reported entity ID and queues it if the result is a live `ScriptableObject`. This also covers Undo and Redo when they publish a matching event. The dispatcher selects existing trackers for the queued objects, so an untracked asset causes no comparison and stays untracked. The event identifies an object and provides no serialized field path, so LiveConfig compares every supported field of each matched config. The event can arrive after the current processing phase, in which case the next phase handles it. Validation and Editor notifications can request the same identity safely.
 
+Editing a consumer's config slot changes which asset it observes. The listener queues active consumers by the entity IDs in asset and component property events. A prefab instance update identifies the root, so the listener checks for registered consumers on that instance and its children. At the start of the next processing phase, each queued consumer refreshes its source references before config changes are dispatched. This prevents an edit to the old asset in the same batch from updating a consumer that has already switched away.
+
 ## Runtime responsibilities
 
 | Component | Responsibility |
 | --- | --- |
 | Generated `LiveConfigApi` | Owns the typed baseline and tracker for one config. Reads serialized values, computes the mask, and exposes typed polling and subscriptions. |
 | `ConfigObjectChangeListener` | Converts relevant Unity Editor property-change events into targeted requests. |
+| `ConfigBindingWatcher` | Keeps weak registrations for active Unity consumers and coalesces requests to check their source references. |
 | `ConfigUpdates` | Accepts and coalesces requests, including `OnValidate` requests made on a loading thread. Swaps the pending set into the dispatcher so later requests can form the next batch. |
 | `ConfigIdentity` | Compares and hashes config owners by managed reference identity without calling Unity APIs. |
 | `ConfigTrackerRegistry` | Keeps weak tracker registrations, removes dead registrations, and refreshes baselines on Play Mode entry. |
@@ -38,13 +41,14 @@ The diagram shows Play Mode ordering. In Edit Mode, the Editor update runs the s
 | `IConfigTracker` | Gives the registry and dispatcher a common contract for baseline reset, comparison, and both dispatch passes. |
 | `ConfigTracker<TChange>` | Keeps the current publication, its tick, and both subscription lists for one config. Manages publication limits and deferred baseline resets. |
 | `ConfigSubscription<TChange>` | Represents one callback registration. Disposal disables the callback and lets the tracker remove its entry safely. |
-| `DisposableGroup` | Owns all subscription handles installed by a generated consumer setup. Releases them on consumer disposal or when setup fails partway. |
+| `ConfigBindingSlot<T>` | Keeps the current asset and subscriptions for one source member. A change of identity disconnects that source and applies its bindings to the replacement. |
+| `DisposableGroup` | Groups each slot's subscriptions and owns the slots and watcher for a consumer's lifetime. Releases them on disposal or if setup fails partway. |
 | `ChangeMaskBuilder` | Accumulates changed bits during a comparison or filter construction and transfers them to a mask. |
 | `ChangeMask` | Holds immutable bit storage and supports bit tests and intersections. |
 | `ChangeSet<TField>` | Exposes the mask range for one level of the schema as typed change tests and enumeration. |
 | `SerializedFieldReader` | Builds typed reader delegates for serialized fields that generated code cannot access directly. |
 | `ArraySnapshot` | Stores a typed array baseline for arrays and lists of supported values or Unity object references, reusing it while the count and ordered elements match. |
-| `ManagedReferenceSnapshot` | Captures a serialized property subtree for inline collection elements and managed-reference fields, including reference identity and concrete types for managed-reference edges. |
+| `ManagedReferenceSnapshot` | Captures serialized property subtrees for curves, gradients, inline collection elements, incomplete inline layouts and managed-reference fields. Records identity and concrete types for managed-reference edges. |
 | `LiveConfigPathAttribute` | Carries the path and bit on generated readers for consumers compiled in a separate assembly. |
 | `ConfigThread` | Applies `InternalEditorUtility.CurrentThreadIsMainThread()` for tracking operations. |
 
@@ -56,7 +60,9 @@ The generated `OnEnable` creates `Live`, captures loaded serialized values, and 
 
 The config owns its `Live` instance. Weak registration lets an unused config and tracker be reclaimed. The loop prunes dead registrations, including trackers whose Unity owners were destroyed. Pending requests hold their owner references until the batch is processed or discarded. The dispatcher holds matching trackers for the duration of that batch.
 
-Call `SetupLiveConfig()` after assigning a generated consumer's config references. Setup copies current values into bound fields and installs subscriptions. Bound method arguments are prepared only for a changed batch. Call `DisposeLiveConfig()` when the consumer is disabled or disposed. Calling setup again releases the previous subscriptions, and calling disposal again is safe. Manual subscriptions also return `IDisposable` handles. Release them when the consumer ends its lifetime, since active callbacks may keep their targets alive. A polling consumer uses the config reference it already owns and needs no subscription handle.
+Call `SetupLiveConfig()` when a generated consumer starts. Each source has its own bindings. Setup copies current values into bound fields and installs subscriptions for assigned sources. Bound fields for an empty source receive `default`. On an Inspector edit to an active Unity consumer, LiveConfig checks source identity, releases subscriptions to a replaced asset and initializes the replacement's bound fields. Other sources keep their subscriptions. Bound methods run when the attached config publishes a matching change. Plain C# consumers call `SetupLiveConfig()` after changing a source directly.
+
+Call `DisposeLiveConfig()` when the consumer is disabled or disposed. Repeated disposal is safe. Manual subscriptions also return `IDisposable` handles. Release them when the consumer ends its lifetime, since active callbacks may keep their targets alive. A polling consumer uses the config reference it already owns and needs no subscription handle.
 
 Play entry prepares tracked configs once per session. In the same managed domain, LiveConfig discards requests carried over from Edit Mode and captures fresh baselines while preserving the live trackers' subscriptions. It advances the tick so Edit Mode flags expire. Requests received after the discard can be processed in Play Mode. A new managed domain has fresh registrations, and each config initializes as it loads. Newly loaded configs in either mode capture their baseline through `OnEnable`.
 
@@ -90,6 +96,8 @@ Placement before `ScriptRunBehaviourUpdate` gives polling consumers access durin
 An Inspector edit can modify an inline class in place. LiveConfig captures the serialized values independently of that instance, so comparing against the previous baseline detects the edit. Replacing an inline instance with another instance with the same serialized values leaves its flag clear. An expanded class exposes supported serialized fields declared by its base classes, including private fields marked `[SerializeField]`. For a recursive class, leave the field that refers back to the enclosing type unmarked to keep the generated paths finite.
 
 Generated code captures the selected values into a typed snapshot, compares them against the previous baseline, and advances the baseline. Ordinary values use `EqualityComparer<T>.Default`. Unity object fields use managed reference identity, so modifying a referenced object's contents leaves the reference field unchanged. The generator uses direct access where possible and caches typed reader delegates for otherwise inaccessible serialized fields. Comparison happens once per requested config per phase. Polling and subscription filters use the mask already produced by that comparison.
+
+An `AnimationCurve` snapshot copies the keys and both wrap modes. A `Gradient` snapshot copies its color and alpha keys, mode and color space. The Editor can change these values in place. A closed generic serializable struct is inspected with its concrete type arguments. If a struct's serialized fields cannot all be represented as typed reads, the generator snapshots the serialized subtree for its owning flag. A change to a member without an exposed child ID can therefore still mark the struct as changed.
 
 ### Ordinary arrays and lists
 
